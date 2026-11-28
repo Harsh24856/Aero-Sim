@@ -17,9 +17,9 @@ from collections import deque
 from typing import Optional
 
 import httpx
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from physics import UAVEngineTwin, ENGINE_CONFIGS
 
@@ -39,6 +39,7 @@ V4_FAMILY = PHYSICS_VERSION in ("v4", "v5")
 # an hour meter, both clocks). Same function names as db, so nothing below changes.
 db = importlib.import_module({"v2": "db", "v3": "dbv3", "v4": "dbv4", "v5": "dbv4"}[PHYSICS_VERSION])
 import advisory
+import forecast_v5
 import residual
 import safety
 import summary
@@ -1867,6 +1868,22 @@ async def select_scenario(sel: ScenarioSelect):
     twin = new_twin(CURRENT_ENGINE_MODEL, scenarios_v4.make_engine(CURRENT_ENGINE_MODEL, sel.name))
     return {"status": "ok", "scenario": sel.name, "start_engine_hours": twin.start_engine_hours,
             "inputs": engine_inputs()}
+
+
+class ForecastRequest(BaseModel):
+    horizon_s: int = Field(1200, ge=1, le=3600)
+    fuel_l: float = Field(60.0, ge=0, le=500)
+
+
+@app.post("/forecast")
+async def forecast(req: ForecastRequest):
+    """Run a copy of the twin ahead at several throttles (v5); the live twin is not stepped."""
+    if not state["running"]:
+        raise HTTPException(409, "no flight running")
+    if not hasattr(twin, "deg"):
+        raise HTTPException(409, "forecast needs physics v5")
+    result = await asyncio.to_thread(forecast_v5.forecast, twin, None, req.horizon_s, req.fuel_l)
+    return safety.json_safe(result)
 
 
 @app.post("/inject")
