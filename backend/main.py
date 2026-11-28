@@ -1875,6 +1875,9 @@ class ForecastRequest(BaseModel):
     fuel_l: float = Field(60.0, ge=0, le=500)
 
 
+_forecast_lock = asyncio.Lock()   # ponytail: one forecast at a time, others get 409 rather than queue
+
+
 @app.post("/forecast")
 async def forecast(req: ForecastRequest):
     """Run a copy of the twin ahead at several throttles (v5); the live twin is not stepped."""
@@ -1882,8 +1885,11 @@ async def forecast(req: ForecastRequest):
         raise HTTPException(409, "no flight running")
     if not isinstance(twin, UAVEngineTwinV5):
         raise HTTPException(409, "forecast needs physics v5")
-    snap = forecast_v5.snapshot(twin)      # on the event loop, so no step lands mid-copy
-    result = await asyncio.to_thread(forecast_v5.forecast_from, snap, None, req.horizon_s, req.fuel_l)
+    if _forecast_lock.locked():
+        raise HTTPException(409, "forecast already running")
+    async with _forecast_lock:
+        snap = forecast_v5.snapshot(twin)      # on the event loop, so no step lands mid-copy
+        result = await asyncio.to_thread(forecast_v5.forecast_from, snap, None, req.horizon_s, req.fuel_l)
     return safety.json_safe(result)
 
 

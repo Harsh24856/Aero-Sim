@@ -809,7 +809,7 @@ function SimulatePageInner() {
             be leftover/unrelated to this frontend session entirely), showing a
             "moving" flight time even while paused or never started. */}
         <Diagnostics ai={aiForPanel} advisory={advisory} residuals={residuals} physicsVersion={livePhysicsVersion} link={started && !paused ? link : undefined} engineHours={started ? sessionEngineHours : undefined} simStatus={simStatus} simSeconds={started && !paused ? rawTelemetry?.time : undefined} dataSource={started ? (rawTelemetry as { data_source?: string } | null)?.data_source : undefined} onZeroSensors={started && !paused && !isV4Family(livePhysicsVersion) ? () => { fetch(`${API}/residuals/zero`, { method: "POST" }).catch(() => {}); } : undefined} frame={started ? liveFrame : null} truth={started ? liveTruth : null} engine={started ? liveEngine : null} />
-        <ForecastPanel active={started && !paused} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected)} />
+        <ForecastPanel active={started && !paused && livePhysicsVersion === "v5"} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected)} />
       </div>
 
       <HealthVignette

@@ -51,6 +51,7 @@ class ForecastTest(unittest.TestCase):
         self.assertTrue(0 < cur["breach"]["t_s"] <= 1200)
         ok = [o["throttle"] for o in r["options"] if o["breach"] is None]
         self.assertEqual(r["recommended_throttle"], max(ok))
+        self.assertIsNone(cur["range_km"])
 
     def test_lines_format(self):
         lines = self.severe()["lines"]
@@ -71,6 +72,12 @@ class ForecastTest(unittest.TestCase):
     def test_zero_fuel_flow_range_none(self):
         self.assertIsNone(forecast_v5._range_km(60, 0.05, 40))
         self.assertAlmostEqual(forecast_v5._range_km(60, 20, 50), 540.0)
+
+    def test_divert_uses_effective_severity(self):
+        tw = twin()
+        tw.severity = {"cooling_degradation": 0.2}
+        with mock.patch.object(UAVEngineTwinV5, "effective_severity", return_value={"cooling_degradation": 0.05}):
+            self.assertFalse(forecast_v5.forecast(tw, horizon_s=5)["divert"])
 
     def test_no_safe_option(self):
         real = P.PistonEngineV5.margins

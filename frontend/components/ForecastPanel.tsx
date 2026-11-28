@@ -10,17 +10,22 @@ export default function ForecastPanel({ active, trigger }: { active: boolean; tr
   const [data, setData] = useState<Forecast | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef<AbortController | null>(null);
+  const lastRun = useRef(0);
+  const live = useRef(false);
 
   const run = useCallback(async () => {
     if (inflight.current) return; // one request at a time
     const ctl = new AbortController();
     inflight.current = ctl;
+    lastRun.current = Date.now();
+    const startedLive = live.current;
     try {
       const res = await fetch(`${API}/forecast`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal: ctl.signal,
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `forecast failed (${res.status})`);
+      if (startedLive && !live.current) return; // trouble cleared while in flight: drop the stale advice
       setData(body as Forecast);
       setError(null);
     } catch (e) {
@@ -31,11 +36,15 @@ export default function ForecastPanel({ active, trigger }: { active: boolean; tr
   }, []);
 
   useEffect(() => {
-    if (!active || !trigger) return;
-    run();
-    const id = setInterval(run, POLL_MS);
-    return () => { clearInterval(id); inflight.current?.abort(); inflight.current = null; };
+    live.current = active && trigger;
+    if (!live.current) { setData(null); setError(null); return; }
+    let id: ReturnType<typeof setInterval> | undefined;
+    // debounce: a trigger that flips back on within 15 s of the last run waits out the rest
+    const t = setTimeout(() => { run(); id = setInterval(run, POLL_MS); }, Math.max(0, POLL_MS - (Date.now() - lastRun.current)));
+    return () => { clearTimeout(t); clearInterval(id); };
   }, [active, trigger, run]);
+
+  useEffect(() => () => { inflight.current?.abort(); }, []);
 
   if (!active) return null;
   return (
@@ -49,7 +58,7 @@ export default function ForecastPanel({ active, trigger }: { active: boolean; tr
       {error && <div className="mt-1 text-[9px] text-[#ff7a6b] md:text-[11px]">{error}</div>}
       {data && (
         <>
-          <ul className="mt-1 space-y-0.5 text-[9px] text-[#d9c4b4] md:text-[11px]">
+          <ul aria-live="polite" className="mt-1 space-y-0.5 text-[9px] text-[#d9c4b4] md:text-[11px]">
             {data.lines.map((l) => (
               <li key={l} className={l.startsWith("Recommended:") ? "font-bold text-[#e68450]" : ""}>{l}</li>
             ))}

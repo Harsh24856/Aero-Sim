@@ -61,6 +61,21 @@ class ForecastApiTest(unittest.TestCase):
         self.assertIn(len(body["options"]), (4, 5))
         self.assertTrue(body["lines"])
 
+    def test_concurrent_forecast_is_refused(self):
+        import asyncio
+        self.client.post("/start", json={})
+        for _ in range(50):
+            if self.client.get("/state").json().get("running"):
+                break
+            time.sleep(0.1)
+        asyncio.run(main._forecast_lock.acquire())
+        try:
+            r = self.client.post("/forecast", json={"horizon_s": 5})
+        finally:
+            main._forecast_lock.release()
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json(), {"detail": "forecast already running"})
+
     def test_v4_twin_is_refused(self):
         from twin_v4 import UAVEngineTwinV4
         old, running = main.twin, main.state["running"]

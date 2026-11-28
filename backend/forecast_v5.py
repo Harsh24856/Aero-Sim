@@ -43,7 +43,7 @@ class Snapshot:
 def snapshot(twin) -> Snapshot:
     return Snapshot(twin.engine_model, {f: getattr(twin.eng, f) for f in STATE_FIELDS}, twin.eng.life_used_h,
                     copy.deepcopy(twin.deg), twin._inputs(), twin.airspeed, float(twin.throttle),
-                    dict(twin.severity), twin.start_engine_hours)
+                    dict(twin.effective_severity()), twin.start_engine_hours)
 
 
 def _run(snap: Snapshot, throttle: float, horizon_s: int) -> dict:
@@ -95,7 +95,7 @@ def forecast_from(snap: Snapshot, throttles=None, horizon_s: int = 1200, fuel_l:
         # ponytail: drag ∝ v² speed estimate, replace when aircraft_sim gives a speed solve
         v = snap.airspeed * math.sqrt(max(o["thrust"], 0.0) / ref_thrust)
         v = min(max(v, 0.5 * snap.airspeed), 1.5 * snap.airspeed)
-        o["range_km"] = _range_km(fuel_l, o["fuel_flow_lph"], v)
+        o["range_km"] = None if o["breach"] else _range_km(fuel_l, o["fuel_flow_lph"], v)
         del o["thrust"]
     safe = [o["throttle"] for o in options if o["breach"] is None]
     rec = max(safe) if safe else None
