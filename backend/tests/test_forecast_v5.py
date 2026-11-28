@@ -58,6 +58,16 @@ class ForecastTest(unittest.TestCase):
         self.assertTrue(any(re.match(r"^Reduce to \d+%: stays under limit, \d+ km of range left\.$", l) for l in lines))
         self.assertRegex(lines[-1], r"^Recommended: \d+% power(, divert to nearest field)?\.$")
 
+    def test_options_start_from_snapshot_not_live_twin(self):
+        tw = twin()
+        snap = forecast_v5.snapshot(tw)
+        a = forecast_v5.forecast_from(snap, horizon_s=30)
+        tw.throttle = 0.3
+        for _ in range(500):
+            tw.step()
+        b = forecast_v5.forecast_from(snap, horizon_s=30)
+        self.assertEqual(a, b)
+
     def test_zero_fuel_flow_range_none(self):
         self.assertIsNone(forecast_v5._range_km(60, 0.05, 40))
         self.assertAlmostEqual(forecast_v5._range_km(60, 20, 50), 540.0)

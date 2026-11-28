@@ -1880,9 +1880,10 @@ async def forecast(req: ForecastRequest):
     """Run a copy of the twin ahead at several throttles (v5); the live twin is not stepped."""
     if not state["running"]:
         raise HTTPException(409, "no flight running")
-    if not hasattr(twin, "deg"):
+    if not isinstance(twin, UAVEngineTwinV5):
         raise HTTPException(409, "forecast needs physics v5")
-    result = await asyncio.to_thread(forecast_v5.forecast, twin, None, req.horizon_s, req.fuel_l)
+    snap = forecast_v5.snapshot(twin)      # on the event loop, so no step lands mid-copy
+    result = await asyncio.to_thread(forecast_v5.forecast_from, snap, None, req.horizon_s, req.fuel_l)
     return safety.json_safe(result)
 
 

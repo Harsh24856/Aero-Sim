@@ -61,6 +61,15 @@ class ForecastApiTest(unittest.TestCase):
         self.assertIn(len(body["options"]), (4, 5))
         self.assertTrue(body["lines"])
 
+    def test_v4_twin_is_refused(self):
+        from twin_v4 import UAVEngineTwinV4
+        old, running = main.twin, main.state["running"]
+        try:
+            main.twin, main.state["running"] = UAVEngineTwinV4(engine_model="Rotax_914_ULF", seed=1), True
+            self.assertEqual(self.client.post("/forecast", json={}).status_code, 409)
+        finally:
+            main.twin, main.state["running"] = old, running
+
     def test_bad_horizon(self):
         for body in ({"horizon_s": 0}, {"horizon_s": 7200}, {"fuel_l": -1}):
             self.assertEqual(self.client.post("/forecast", json=body).status_code, 422, body)

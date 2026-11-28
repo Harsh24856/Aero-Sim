@@ -26,16 +26,36 @@ def _range_km(fuel_l: float, fuel_flow_lph: float, speed_ms: float):
     return fuel_l / fuel_flow_lph * speed_ms * 3.6
 
 
-def _run(twin, throttle: float, horizon_s: int) -> dict:
-    eng = P.PistonEngineV5(twin.engine_model, dt=1.0)
-    for f in STATE_FIELDS:
-        setattr(eng, f, getattr(twin.eng, f))
-    eng.life_used_h = twin.eng.life_used_h
-    deg = copy.deepcopy(twin.deg)
-    u = dataclasses.replace(twin._inputs(), throttle=throttle)
+@dataclasses.dataclass
+class Snapshot:
+    """One frozen instant of the live twin; take it on the thread that steps the twin."""
+    engine_model: str
+    state: dict
+    life_used_h: float
+    deg: object
+    inputs: P.Inputs
+    airspeed: float
+    throttle: float
+    severity: dict
+    start_engine_hours: float
+
+
+def snapshot(twin) -> Snapshot:
+    return Snapshot(twin.engine_model, {f: getattr(twin.eng, f) for f in STATE_FIELDS}, twin.eng.life_used_h,
+                    copy.deepcopy(twin.deg), twin._inputs(), twin.airspeed, float(twin.throttle),
+                    dict(twin.severity), twin.start_engine_hours)
+
+
+def _run(snap: Snapshot, throttle: float, horizon_s: int) -> dict:
+    eng = P.PistonEngineV5(snap.engine_model, dt=1.0)
+    for f, v in snap.state.items():
+        setattr(eng, f, v)
+    eng.life_used_h = snap.life_used_h
+    deg = copy.deepcopy(snap.deg)
+    u = dataclasses.replace(snap.inputs, throttle=throttle)
     breach, min_margin, out = None, 1.0, None
     for t in range(1, horizon_s + 1):
-        h = deg.health_at(TS.engine_hours(twin.start_engine_hours, eng.life_used_h))[0]
+        h = deg.health_at(TS.engine_hours(snap.start_engine_hours, eng.life_used_h))[0]
         out = eng.step(u, h)
         m = eng.margins(out)
         min_margin = min(min_margin, m["health_index"])
@@ -58,24 +78,28 @@ def _tail(o: dict) -> str:
 
 
 def forecast(twin, throttles=None, horizon_s: int = 1200, fuel_l: float = 60.0) -> dict:
-    cur = float(twin.throttle)
+    return forecast_from(snapshot(twin), throttles, horizon_s, fuel_l)
+
+
+def forecast_from(snap: Snapshot, throttles=None, horizon_s: int = 1200, fuel_l: float = 60.0) -> dict:
+    cur = snap.throttle
     levels = [cur]
     for t in (ALTERNATES if throttles is None else throttles):
         if all(abs(t - x) > 1e-9 for x in levels):
             levels.append(float(t))
     levels = levels[:5]
-    options = [_run(twin, t, horizon_s) for t in levels]
+    options = [_run(snap, t, horizon_s) for t in levels]
     ref_thrust = max(options[0]["thrust"], 1e-6)
     for o in options:
         o["is_current"] = o["throttle"] == cur
         # ponytail: drag ∝ v² speed estimate, replace when aircraft_sim gives a speed solve
-        v = twin.airspeed * math.sqrt(max(o["thrust"], 0.0) / ref_thrust)
-        v = min(max(v, 0.5 * twin.airspeed), 1.5 * twin.airspeed)
+        v = snap.airspeed * math.sqrt(max(o["thrust"], 0.0) / ref_thrust)
+        v = min(max(v, 0.5 * snap.airspeed), 1.5 * snap.airspeed)
         o["range_km"] = _range_km(fuel_l, o["fuel_flow_lph"], v)
         del o["thrust"]
     safe = [o["throttle"] for o in options if o["breach"] is None]
     rec = max(safe) if safe else None
-    divert = bool(options[0]["breach"]) or any(v >= FAULT_PRESENT_SEV for v in twin.severity.values())
+    divert = bool(options[0]["breach"]) or any(v >= FAULT_PRESENT_SEV for v in snap.severity.values())
 
     lines = [f"At current throttle: {_tail(options[0])}"]
     for o in options[1:]:
