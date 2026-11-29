@@ -8,6 +8,7 @@ import Meters, { ENGINE_INPUTS, type RawTelemetry, mpsToKnots } from "@/componen
 import ForecastPanel from "@/components/ForecastPanel";
 import CopilotPanel from "@/components/CopilotPanel";
 import AcousticPanel from "@/components/AcousticPanel";
+import EngineHeatmap from "@/components/EngineHeatmap";
 import { shouldForecast } from "@/lib/forecast";
 import Diagnostics, { failureWindow, type AiResult, type Advisory, type Residuals, type LinkState, type SimStatus } from "@/components/Diagnostics";
 import { envAt, eventRequest, eventsFor, getPreset, legAt, presetDuration } from "@/lib/missionPresets";
@@ -814,6 +815,7 @@ function SimulatePageInner() {
         <ForecastPanel active={started && !paused && livePhysicsVersion === "v5"} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected)} />
         <CopilotPanel />
         <AcousticPanel twinRpm={rawTelemetry?.engine_rpm} cylinders={4} />
+        <EngineHeatmap engineModel={engineParam} telemetry={rawTelemetry} faultsPresent={aiResult?.status === "ok" ? (aiResult as { faults_present?: string[] }).faults_present : undefined} />
       </div>
 
       <HealthVignette

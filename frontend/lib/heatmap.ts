@@ -58,3 +58,14 @@ export function faultGroups(faultsPresent: string[] | undefined): Set<PartGroup>
     for (const f of faultsPresent ?? []) if (Object.hasOwn(FAULT_GROUP, f)) s.add(FAULT_GROUP[f]);
     return s;
 }
+
+/** Group of a mesh: the first non-"other" name walking from the node itself up through its ancestors. */
+export function groupOfChain(names: string[]): PartGroup {
+    for (const n of names) { const g = partGroup(n); if (g !== "other") return g; }
+    return "other";
+}
+
+/** Heat colour from a normalized margin (1 = nominal, 0 = limit); null when the frame carries none. */
+export function marginHeat(margin: number | undefined | null): RGB | null {
+    return typeof margin === "number" && Number.isFinite(margin) ? heatColor(1 - margin, 0, 1) : null;
+}

@@ -78,3 +78,21 @@ test("intake_port/flange/stud on cylinder heads map to cylinder", () => {
     for (const n of ["intake_port", "intake_flange", "intake_stud"]) assert.equal(partGroup(n), "cylinder", n);
     assert.equal(partGroup("intake_plenum"), "intake");
 });
+
+test("groupOfChain uses the first non-other name, self first then ancestors", async () => {
+    const { groupOfChain } = await import("../lib/heatmap.ts");
+    assert.equal(groupOfChain(["Mesh_12", "cylinder_L2", "root"]), "cylinder");
+    assert.equal(groupOfChain(["tailpipe", "Scene"]), "exhaust");
+    assert.equal(groupOfChain(["oil_pan", "cylinder_L1"]), "oil");
+    assert.equal(groupOfChain(["case_bolt", "Scene"]), "other");
+    assert.equal(groupOfChain([]), "other");
+});
+
+test("marginHeat: 1 = nominal (blue), 0 = limit (red), missing/NaN = null", async () => {
+    const { marginHeat } = await import("../lib/heatmap.ts");
+    near(marginHeat(1)!, BLUE);
+    near(marginHeat(0)!, RED);
+    near(marginHeat(0.5)!, YELLOW);
+    assert.equal(marginHeat(undefined), null);
+    assert.equal(marginHeat(NaN), null);
+});
