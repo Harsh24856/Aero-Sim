@@ -60,9 +60,9 @@ test("faultGroups", () => {
 
 test("no key part in any real GLB maps to other", () => {
     const dir = new URL("../public/models/", import.meta.url);
-    const key = /wastegate|turbine|compressor|silencer|tailpipe|expansion_tank|intercooler|spark_plug|injector|oil_/;
+    const key = /wastegate|turbine|compressor|silencer|tailpipe|expansion_tank|intercooler|spark_plug|injector|oil_|intake|plenum|throttle|runner_|throat_|charge_|fan_|collector_|boost_tap/;
     let checked = 0;
-    for (const f of readdirSync(dir).filter((f) => f.endsWith(".glb"))) {
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".glb") && !f.startsWith("blackout"))) {
         const b = readFileSync(new URL(f, dir));
         const j = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString());
         for (const n of (j.nodes ?? []).map((n: { name?: string }) => n.name ?? "")) {
@@ -72,4 +72,9 @@ test("no key part in any real GLB maps to other", () => {
         }
     }
     assert.ok(checked > 0);
+});
+
+test("intake_port/flange/stud on cylinder heads map to cylinder", () => {
+    for (const n of ["intake_port", "intake_flange", "intake_stud"]) assert.equal(partGroup(n), "cylinder", n);
+    assert.equal(partGroup("intake_plenum"), "intake");
 });

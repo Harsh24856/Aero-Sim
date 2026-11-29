@@ -8,6 +8,7 @@ const RULES: [RegExp, PartGroup][] = [
     [/^(cylinder|head_)/, "cylinder"],
     [/^(exhaust|header_|silencer|tailpipe|collector_)/, "exhaust"],
     [/^(spark_plug|plug_|ignition|coil_pack)/, "ignition"],
+    [/^intake_(port|flange|stud)/, "cylinder"],
     [/^(air_filter|filter_|intake|plenum|throttle|runner_|throat_)/, "intake"],
     [/^(carb|fuel_|injector_)/, "fuel"],
     [/^(turbo|intercooler|wastegate|turbine_|compressor_|charge_|boost_tap)/, "boost"],
