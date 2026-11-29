@@ -77,6 +77,8 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
       run(ctx, s.analyser, MIC_MS);
     } catch {
       if (my !== gen.current) { stream?.getTracks().forEach((t) => t.stop()); ctx?.close().catch(() => {}); return; }
+      stream?.getTracks().forEach((t) => t.stop());
+      ctx?.close().catch(() => {});
       stop();
       setError("Microphone blocked — use an audio file");
     }
@@ -108,6 +110,7 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
       run(ctx, s.analyser, FILE_MS);
     } catch {
       if (my !== gen.current) { ctx?.close().catch(() => {}); return; }
+      ctx?.close().catch(() => {});
       stop();
       setError("Could not decode that audio file");
     }

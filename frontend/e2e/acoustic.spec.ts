@@ -36,3 +36,22 @@ test("a stale mic denial does not tear down a newer file session", async ({ page
   await page.waitForTimeout(2000); // past the stale denial
   await expect(panel.getByText("Microphone blocked")).toHaveCount(0);
 });
+
+test("a failed decode closes its AudioContext", async ({ page, backend }) => {
+  await page.addInitScript(() => {
+    const W = window as unknown as { AudioContext: typeof AudioContext; __ctxs: AudioContext[] };
+    W.__ctxs = [];
+    const Orig = W.AudioContext;
+    W.AudioContext = class extends Orig { constructor(...a: ConstructorParameters<typeof AudioContext>) { super(...a); W.__ctxs.push(this); } };
+  });
+  await page.goto("/simulate?resumed=1");
+  await backend.wsConnected;
+  const panel = page.getByLabel("Acoustic diagnosis");
+  await panel.locator('input[type="file"]').setInputFiles({ name: "bad.wav", mimeType: "audio/wav", buffer: Buffer.from([1, 2, 3, 4, 5]) });
+  await expect(panel.getByText("Could not decode that audio file")).toBeVisible();
+  await expect(async () => {
+    const states = await page.evaluate(() => (window as unknown as { __ctxs: AudioContext[] }).__ctxs.map((c) => c.state));
+    expect(states.length).toBeGreaterThan(0);
+    expect(states.every((s) => s === "closed")).toBe(true);
+  }).toPass({ timeout: 5000 });
+});
