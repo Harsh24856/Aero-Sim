@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { partGroup, FAULT_GROUP, heatColor, faultGroups } from "../lib/heatmap.ts";
 
@@ -17,13 +18,13 @@ test("partGroup basics", () => {
 test("partGroup covers real GLB node names", () => {
     const want: Record<string, string> = {
         cylinder: "cylinder_L1 cylinder_L2 cylinder_R1 cylinder_R2 cylinder_left cylinder_right cylinder_head head_body",
-        exhaust: "exhaust_header header_flange",
+        exhaust: "exhaust_header header_flange silencer_main collector_downpipe tailpipe tailpipe_tip exhaust_collector",
         oil: "oil_pump oil_filter turbo_oil_feed turbo_oil_return",
         ignition: "spark_plug spark_plug_assy plug_cap plug_boot ignition_lead ignition_module coil_pack",
-        intake: "air_filter_front filter_element filter_pleat",
+        intake: "air_filter_front filter_element filter_pleat intake intake_plenum plenum_body throttle_body intake_runner runner_flange intake_throat throat_a",
         fuel: "carb_body carburettor_front fuel_line fuel_rail fuel_injector injector_cup",
-        boost: "turbocharger turbo_center_housing intercooler_core",
-        cooling: "coolant_hose coolant_pump cooling_fan",
+        boost: "turbocharger turbo_center_housing intercooler_core wastegate_actuator wastegate_rod turbine_housing turbine_inlet compressor_housing compressor_inlet compressor_outlet boost_tap charge_hose_a charge_pipe_1",
+        cooling: "coolant_hose coolant_pump cooling_fan expansion_tank expansion_tank_neck expansion_tank_cap expansion_tank_hose fan_blade fan_hub",
         prop: "prop_flange prop_shaft prop_drive",
         other: "crankcase case_bolt gearbox_housing",
     };
@@ -55,4 +56,20 @@ test("heatColor", () => {
 test("faultGroups", () => {
     assert.deepEqual([...faultGroups(["oil_pump_degradation", "bogus"])], ["oil"]);
     assert.equal(faultGroups(undefined).size, 0);
+});
+
+test("no key part in any real GLB maps to other", () => {
+    const dir = new URL("../public/models/", import.meta.url);
+    const key = /wastegate|turbine|compressor|silencer|tailpipe|expansion_tank|intercooler|spark_plug|injector|oil_/;
+    let checked = 0;
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".glb"))) {
+        const b = readFileSync(new URL(f, dir));
+        const j = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString());
+        for (const n of (j.nodes ?? []).map((n: { name?: string }) => n.name ?? "")) {
+            if (!key.test(n.toLowerCase())) continue;
+            checked++;
+            assert.notEqual(partGroup(n), "other", `${f}: ${n}`);
+        }
+    }
+    assert.ok(checked > 0);
 });
