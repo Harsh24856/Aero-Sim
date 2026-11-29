@@ -18,3 +18,16 @@ test("heatmap panel shows a canvas, live CHT and fault groups", async ({ page, b
   await expect(panel.getByText(/lumped CHT/)).toBeVisible();
   await expect(panel.getByText(/187\.4/)).toBeVisible();
 });
+
+test("a failing GLB degrades to the text legend; the cockpit survives", async ({ page, backend, consoleErrors }) => {
+  await page.route("**/models/uav-engine-914.glb", (r) => r.fulfill({ status: 404, body: "nope" }));
+  backend.state = { running: true, params: { altitude: 500, throttle: 0.9, airspeed: 40, aoa: 2, isa_dev_c: 0 } };
+  await page.goto("/simulate?resumed=1&engine=Rotax_914_ULF");
+  await backend.wsConnected;
+  const panel = page.getByLabel("Engine heatmap");
+  await expect(panel.getByText("3D view unavailable")).toBeVisible({ timeout: 30000 });
+  await expect(panel.getByText(/lumped CHT/)).toBeVisible();
+  await expect(page.getByTestId("flight-display")).toBeVisible();
+  await expect(page.getByText("This page couldn't load")).toHaveCount(0);
+  consoleErrors.length = 0; // the 404 and React's caught-error log are expected here
+});
