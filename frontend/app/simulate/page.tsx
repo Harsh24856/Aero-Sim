@@ -6,6 +6,7 @@ import Sensr from "@/components/Sensr";
 import Simulator, { type SimTelemetry, type ResumeState } from "@/components/Simulator";
 import Meters, { ENGINE_INPUTS, type RawTelemetry, mpsToKnots } from "@/components/Meters";
 import ForecastPanel from "@/components/ForecastPanel";
+import CopilotPanel from "@/components/CopilotPanel";
 import { shouldForecast } from "@/lib/forecast";
 import Diagnostics, { failureWindow, type AiResult, type Advisory, type Residuals, type LinkState, type SimStatus } from "@/components/Diagnostics";
 import { envAt, eventRequest, eventsFor, getPreset, legAt, presetDuration } from "@/lib/missionPresets";
@@ -810,6 +811,7 @@ function SimulatePageInner() {
             "moving" flight time even while paused or never started. */}
         <Diagnostics ai={aiForPanel} advisory={advisory} residuals={residuals} physicsVersion={livePhysicsVersion} link={started && !paused ? link : undefined} engineHours={started ? sessionEngineHours : undefined} simStatus={simStatus} simSeconds={started && !paused ? rawTelemetry?.time : undefined} dataSource={started ? (rawTelemetry as { data_source?: string } | null)?.data_source : undefined} onZeroSensors={started && !paused && !isV4Family(livePhysicsVersion) ? () => { fetch(`${API}/residuals/zero`, { method: "POST" }).catch(() => {}); } : undefined} frame={started ? liveFrame : null} truth={started ? liveTruth : null} engine={started ? liveEngine : null} />
         <ForecastPanel active={started && !paused && livePhysicsVersion === "v5"} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected)} />
+        <CopilotPanel />
       </div>
 
       <HealthVignette
