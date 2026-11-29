@@ -16,14 +16,17 @@ function mulberry32(a: number) {
 }
 const gauss = (r: () => number) => Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r());
 
-/** 1 s of 8 ms decaying bursts at f_fire; every `skipEvery`-th pulse removed; noise at snrDb. */
-function synth(rpm: number, snrDb: number | null, skipEvery = 0, seed = 1): Float32Array {
+/** 1 s of 8 ms decaying bursts at f_fire; pulse index `skip` (mod 4) removed (-1 = none); noise at snrDb. */
+type Model = { ms: number; hz: number; mod: boolean };
+const TUNED: Model = { ms: 8, hz: 70, mod: true };
+
+function synth(rpm: number, snrDb: number | null, skip = -1, seed = 1, m: Model = TUNED): Float32Array {
   const x = new Float32Array(SR);
   const period = SR / firingHz(rpm, CYL);
-  const burst = Math.round(0.008 * SR);
+  const burst = Math.round((m.ms / 1000) * SR);
   for (let p = 0, t = 0; t < SR; p++, t = Math.round(p * period)) {
-    if (skipEvery && p % skipEvery === skipEvery - 1) continue;
-    for (let i = 0; i < burst && t + i < SR; i++) x[t + i] += Math.exp((-5 * i) / burst) * Math.sin(2 * Math.PI * 70 * i / SR);
+    if (p % 4 === skip) continue;
+    for (let i = 0; i < burst && t + i < SR; i++) x[t + i] += Math.exp((-5 * i) / burst) * (m.mod ? Math.sin(2 * Math.PI * m.hz * i / SR) : 1);
   }
   if (snrDb !== null) {
     let pw = 0;
@@ -48,25 +51,34 @@ test("firingHz = rpm/60 * cyl/2", () => {
 test("estimateRpm recovers 4200 rpm in 10 dB noise (octave-safe)", () => {
   const r = estimateRpm(spectrum(synth(4200, 10)), SR, N, CYL);
   assert.ok(r, "expected an estimate");
-  console.log("rpm err", r.rpm - 4200, "conf", r.confidence);
   assert.ok(Math.abs(r.rpm - 4200) <= 60);
   assert.ok(r.confidence > 0);
 });
 
 test("estimateRpm recovers other speeds", () => {
   for (const rpm of [2000, 3000, 5500]) {
-    const r = estimateRpm(spectrum(synth(rpm, 10, 0, 7)), SR, N, CYL);
+    const r = estimateRpm(spectrum(synth(rpm, 10, -1, 7)), SR, N, CYL);
     assert.ok(r && Math.abs(r.rpm - rpm) <= 60, `rpm ${rpm} got ${r?.rpm}`);
   }
 });
 
-test("misfireScore separates clean from one dead cylinder", () => {
-  const clean = misfireScore(spectrum(synth(4200, 10)), SR, N, 4200, CYL);
-  const dead = misfireScore(spectrum(synth(4200, 10, 4)), SR, N, 4200, CYL);
-  console.log("misfire clean", clean, "dead", dead);
-  assert.ok(clean < MISFIRE_THRESHOLD);
-  assert.ok(dead > MISFIRE_THRESHOLD);
-  assert.ok(clean >= 0 && dead <= 1);
+const MODELS: Model[] = [TUNED, { ms: 3, hz: 0, mod: false }, { ms: 2, hz: 300, mod: true }];
+
+test("misfire matrix: dead cylinder flagged, clean not, RPM still right (pipeline)", () => {
+  for (const m of MODELS) for (const rpm of [2500, 4200, 5000]) {
+    const clean = spectrum(synth(rpm, 10, -1, 3, m));
+    const ce = estimateRpm(clean, SR, N, CYL);
+    assert.ok(ce && Math.abs(ce.rpm - rpm) <= 60, `clean ${JSON.stringify(m)} ${rpm} got ${ce?.rpm}`);
+    assert.ok(misfireScore(clean, SR, N, rpm, CYL) < MISFIRE_THRESHOLD);
+    for (let dead = 0; dead < 4; dead++) {
+      const sp = spectrum(synth(rpm, 10, dead, 3, m));
+      const tag = `${JSON.stringify(m)} ${rpm} dead ${dead}`;
+      assert.ok(misfireScore(sp, SR, N, rpm, CYL) > MISFIRE_THRESHOLD, `score ${tag}`);
+      const e = estimateRpm(sp, SR, N, CYL);
+      assert.ok(e && Math.abs(e.rpm - rpm) <= 60, `rpm ${tag} got ${e?.rpm}`);
+      assert.ok(misfireScore(sp, SR, N, e.rpm, CYL) > MISFIRE_THRESHOLD, `score@est ${tag}`);
+    }
+  }
 });
 
 test("noise only returns null for many seeds", () => {

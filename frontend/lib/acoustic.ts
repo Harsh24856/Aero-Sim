@@ -1,6 +1,7 @@
 // Acoustic RPM + misfire estimation from a magnitude spectrum. Pure; no DOM.
 
-export const MISFIRE_THRESHOLD = 0.35; // calibration knob; tune on real run-up audio
+// Calibration knob: tune on real run-up audio. Dead-cylinder synthetic scores span 0.25-0.53, clean ~0.001.
+export const MISFIRE_THRESHOLD = 0.15;
 
 export function firingHz(rpm: number, cylinders: number): number {
   return ((rpm / 60) * cylinders) / 2;
@@ -65,9 +66,30 @@ export function estimateRpm(
   if (!(best > 3 * median)) return null;
   // Fold 3x/2x multiples back: their harmonics are a subset of the true comb, so they can win on envelope.
   let bestRpm = scored.find(([, s]) => s === best)![0];
-  for (const d of [3, 2]) {
-    const sub = scored.filter(([r, s]) => Math.abs(r - bestRpm / d) <= 20 && s >= 0.7 * best);
-    if (sub.length) { bestRpm = sub.reduce((a, b) => (b[1] > a[1] ? b : a))[0]; break; }
+  // Ratio of a comb's own harmonics (h not a multiple of d) to the ones it shares with a comb d times higher.
+  const ownVsShared = (rpm: number, d: number) => {
+    const f = firingHz(rpm, cylinders);
+    let own = 0, shared = 0, nOwn = 0, nShared = 0;
+    for (let h = 1; h <= 4; h++) {
+      const pk = peakAt(mag, f * h, binHz);
+      if (h % d === 0) { shared += pk; nShared++; } else { own += pk; nOwn++; }
+    }
+    return nShared && nOwn && shared > 0 ? own / nOwn / (shared / nShared) : Infinity;
+  };
+  const near = (target: number, tol: number, minScore: number) =>
+    scored.filter(([r, s]) => Math.abs(r - target) <= tol && s >= minScore)
+      .reduce<[number, number] | null>((x, y) => (!x || y[1] > x[1] ? y : x), null);
+  // A dead cylinder adds odd cycle harmonics, so rpm/2 or rpm/4 can out-score the truth. If our odd
+  // harmonics are weak next to the shared ones, the higher comb is the real firing frequency.
+  let moved = false;
+  for (const d of [4, 3, 2]) {
+    const up = near(bestRpm * d, 40 * d, 0.4 * best) // low-comb error scales by d;
+    if (up && ownVsShared(bestRpm, d) < 0.7) { bestRpm = up[0]; moved = true; break; }
+  }
+  // Conversely a 3x/2x multiple can win on envelope; fold down only if the sub-multiple's own harmonics are strong.
+  if (!moved) for (const d of [3, 2]) {
+    const sub = near(bestRpm / d, 20, 0.7 * best);
+    if (sub && ownVsShared(sub[0], d) >= 0.7) { bestRpm = sub[0]; break; }
   }
   return { rpm: bestRpm, confidence: 1 - (3 * median) / best };
 }
