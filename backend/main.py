@@ -17,9 +17,9 @@ from collections import deque
 from typing import Optional
 
 import httpx
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from physics import UAVEngineTwin, ENGINE_CONFIGS
 
@@ -39,6 +39,8 @@ V4_FAMILY = PHYSICS_VERSION in ("v4", "v5")
 # an hour meter, both clocks). Same function names as db, so nothing below changes.
 db = importlib.import_module({"v2": "db", "v3": "dbv3", "v4": "dbv4", "v5": "dbv4"}[PHYSICS_VERSION])
 import advisory
+import copilot
+import forecast_v5
 import residual
 import safety
 import summary
@@ -296,6 +298,8 @@ state = {
     "task": None,
     "last_telemetry": None,
     "last_ai_result": None,
+    "last_forecast": None,    # newest /forecast result, for the copilot
+    "last_forecast_t": None,  # sim time it was made at; the copilot ignores it once stale
     "ai_step_counter": 0,
     "ai_warmed_up": False,   # True once the AI has returned a real (non-warmup) result
     # v4: after a fault is removed, the last AI result with that fault taken out. Shown
@@ -1002,6 +1006,8 @@ async def simulation_loop():
             # Recovery restores the twin from its OWN step; everything downstream sees
             # the measured sensors when the aircraft is on the bus.
             state["last_good_telemetry"] = out
+            if out.get("sample_new"):
+                copilot.record(out)
             out = apply_measured(out)
             state["last_telemetry"] = out
             state["steps"] += 1
@@ -1301,6 +1307,8 @@ async def start_sim(req: StartRequest = StartRequest()):
         state["recovery_times"] = []
         state["last_error"] = None
         state["last_good_telemetry"] = None
+        state["last_forecast"] = None
+        copilot._buf.clear()
         state["sim_health"] = "idle"
         ai_breaker.reset()
         reset_residuals()
@@ -1469,6 +1477,8 @@ async def reset_sim():
     state["recovery_times"] = []
     state["last_error"] = None
     state["last_good_telemetry"] = None
+    state["last_forecast"] = None
+    copilot._buf.clear()
     state["sim_health"] = "idle"
     ai_breaker.reset()
     reset_residuals()
@@ -1548,6 +1558,8 @@ async def select_engine(sel: EngineSelect):
     state["recovery_times"] = []
     state["last_error"] = None
     state["last_good_telemetry"] = None
+    state["last_forecast"] = None
+    copilot._buf.clear()
     state["sim_health"] = "idle"
     ai_breaker.reset()
     reset_residuals()
@@ -1637,6 +1649,8 @@ async def resume_sim(req: ResumeRequest):
     state["recovery_times"] = []
     state["last_error"] = None
     state["last_good_telemetry"] = None
+    state["last_forecast"] = None
+    copilot._buf.clear()
     state["sim_health"] = "idle"
     ai_breaker.reset()
     reset_residuals()
@@ -1867,6 +1881,54 @@ async def select_scenario(sel: ScenarioSelect):
     twin = new_twin(CURRENT_ENGINE_MODEL, scenarios_v4.make_engine(CURRENT_ENGINE_MODEL, sel.name))
     return {"status": "ok", "scenario": sel.name, "start_engine_hours": twin.start_engine_hours,
             "inputs": engine_inputs()}
+
+
+class ForecastRequest(BaseModel):
+    horizon_s: int = Field(1200, ge=1, le=3600)
+    fuel_l: float = Field(60.0, ge=0, le=500)
+
+
+_forecast_lock = asyncio.Lock()   # ponytail: one forecast at a time, others get 409 rather than queue
+
+
+@app.post("/forecast")
+async def forecast(req: ForecastRequest):
+    """Run a copy of the twin ahead at several throttles (v5); the live twin is not stepped."""
+    if not state["running"]:
+        raise HTTPException(409, "no flight running")
+    if not isinstance(twin, UAVEngineTwinV5):
+        raise HTTPException(409, "forecast needs physics v5")
+    if _forecast_lock.locked():
+        raise HTTPException(409, "forecast already running")
+    async with _forecast_lock:
+        snap = forecast_v5.snapshot(twin)      # on the event loop, so no step lands mid-copy
+        result = await asyncio.to_thread(forecast_v5.forecast_from, snap, None, req.horizon_s, req.fuel_l)
+        state["last_forecast"] = result
+        state["last_forecast_t"] = (state["last_good_telemetry"] or {}).get("time")
+    return safety.json_safe(result)
+
+
+class CopilotRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=500)
+
+
+@app.post("/copilot")
+async def copilot_ask(req: CopilotRequest):
+    """Short grounded answer about the running engine; always 200, local template when Groq is off or fails."""
+    tele, ai = state["last_good_telemetry"], state["last_ai_result"]
+    spec = getattr(getattr(twin, "eng", None), "spec", None)
+    limits = {k: getattr(spec, k) for k in ("cht_limit_c", "egt_limit_c", "oil_temp_limit_c", "oil_press_min_bar",
+                                  "oil_press_min_low_bar", "oil_press_split_rpm")
+              if hasattr(spec, k)}
+    try:
+        adv = advisory.build_advisory(ai, tele, state["residuals"]) if tele else None
+    except Exception:                 # prose layer: a bad advisory must not turn the answer into a 500
+        adv = None
+    fc, fc_t, now = state["last_forecast"], state["last_forecast_t"], (tele or {}).get("time")
+    if fc is not None and (fc_t is None or now is None or now - fc_t > 60):   # old "land now" must not be quoted
+        fc = None
+    ctx = copilot.build_context(tele, ai, adv, limits, fc)
+    return safety.json_safe(await asyncio.to_thread(copilot.ask, req.question, ctx))
 
 
 @app.post("/inject")
