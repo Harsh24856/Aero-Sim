@@ -299,6 +299,7 @@ state = {
     "last_telemetry": None,
     "last_ai_result": None,
     "last_forecast": None,    # newest /forecast result, for the copilot
+    "last_forecast_t": None,  # sim time it was made at; the copilot ignores it once stale
     "ai_step_counter": 0,
     "ai_warmed_up": False,   # True once the AI has returned a real (non-warmup) result
     # v4: after a fault is removed, the last AI result with that fault taken out. Shown
@@ -1903,6 +1904,7 @@ async def forecast(req: ForecastRequest):
         snap = forecast_v5.snapshot(twin)      # on the event loop, so no step lands mid-copy
         result = await asyncio.to_thread(forecast_v5.forecast_from, snap, None, req.horizon_s, req.fuel_l)
         state["last_forecast"] = result
+        state["last_forecast_t"] = (state["last_good_telemetry"] or {}).get("time")
     return safety.json_safe(result)
 
 
@@ -1922,7 +1924,10 @@ async def copilot_ask(req: CopilotRequest):
         adv = advisory.build_advisory(ai, tele, state["residuals"]) if tele else None
     except Exception:                 # prose layer: a bad advisory must not turn the answer into a 500
         adv = None
-    ctx = copilot.build_context(tele, ai, adv, limits, state["last_forecast"])
+    fc, fc_t, now = state["last_forecast"], state["last_forecast_t"], (tele or {}).get("time")
+    if fc is not None and (fc_t is None or now is None or now - fc_t > 60):   # old "land now" must not be quoted
+        fc = None
+    ctx = copilot.build_context(tele, ai, adv, limits, fc)
     return safety.json_safe(await asyncio.to_thread(copilot.ask, req.question, ctx))
 
 

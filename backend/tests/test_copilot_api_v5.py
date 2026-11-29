@@ -70,6 +70,21 @@ class CopilotApiTest(unittest.TestCase):
         self.assertEqual(body["source"], "local")
         self.assertIn("cht_limit_c", body["context"]["limits"])
 
+    def test_stale_forecast_is_left_out(self):
+        self.client.post("/start", json={})
+        for _ in range(100):
+            time.sleep(0.1)
+            if main.state["last_good_telemetry"]:
+                break
+        now = main.state["last_good_telemetry"]["time"]
+        main.state["last_forecast"] = {"horizon_s": 1200, "recommended_throttle": None, "lines": ["Land now."]}
+        main.state["last_forecast_t"] = now
+        ctx = self.client.post("/copilot", json={"question": "what now?"}).json()["context"]
+        self.assertIn("forecast", ctx)
+        main.state["last_forecast_t"] = now - 100
+        ctx = self.client.post("/copilot", json={"question": "what now?"}).json()["context"]
+        self.assertNotIn("forecast", ctx)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ class View3DBoundary extends Component<{ children: ReactNode }, { failed: boolea
   }
 }
 
-const Unavailable = () => <div className="flex h-full items-center justify-center text-xs opacity-70">3D view unavailable</div>;
+const Unavailable = () => <div className="flex h-full items-center justify-center text-[9px] text-[#aa8f7f]">3D view unavailable</div>;
 
 const GROUP_LABEL: Record<string, string> = {
   cylinder: "Cylinders", exhaust: "Exhaust", oil: "Oil system", ignition: "Ignition", intake: "Intake",
@@ -39,8 +39,8 @@ export default function EngineHeatmap({ engineModel, telemetry, faultsPresent }:
   const t = telemetry as Frame | null;
   const groups = useMemo(() => [...faultGroups(faultsPresent)], [faultsPresent]);
   return (
-    <section aria-label="Engine heatmap" className="rounded-lg border border-white/10 bg-black/30 p-3 text-sm">
-      <h3 className="mb-2 font-semibold">Engine heatmap</h3>
+    <section aria-label="Engine heatmap" className="panel-shell p-2.5 text-[9px] text-[#d9c4b4] md:p-3.5 md:text-[11px]">
+      <div className="mb-2 text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">Engine heatmap</div>
       <div className="h-64 w-full overflow-hidden rounded">
         <View3DBoundary><Canvas3D engine={engineModel} margins={t?.margins} faultsPresent={faultsPresent} /></View3DBoundary>
       </div>
@@ -49,9 +49,9 @@ export default function EngineHeatmap({ engineModel, telemetry, faultsPresent }:
         <li>EGT: {fmt(t?.egt)}</li>
         <li>Oil temp: {fmt(t?.oil_temp)}</li>
       </ul>
-      <p className="mt-1 text-xs opacity-70">Blue = nominal, yellow = midway, red = at limit.</p>
+      <p className="mt-1 text-[8px] text-[#aa8f7f] md:text-[9px]">Blue = nominal, yellow = midway, red = at limit.</p>
       <ul className="mt-1" aria-label="Faulty subsystems">
-        {groups.map((g) => <li key={g} className="text-red-400">{GROUP_LABEL[g] ?? g} — fault</li>)}
+        {groups.map((g) => <li key={g} className="text-[#ff7a6b]">{GROUP_LABEL[g] ?? g} — fault</li>)}
       </ul>
     </section>
   );

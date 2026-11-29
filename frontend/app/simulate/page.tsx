@@ -812,11 +812,14 @@ function SimulatePageInner() {
             be leftover/unrelated to this frontend session entirely), showing a
             "moving" flight time even while paused or never started. */}
         <Diagnostics ai={aiForPanel} advisory={advisory} residuals={residuals} physicsVersion={livePhysicsVersion} link={started && !paused ? link : undefined} engineHours={started ? sessionEngineHours : undefined} simStatus={simStatus} simSeconds={started && !paused ? rawTelemetry?.time : undefined} dataSource={started ? (rawTelemetry as { data_source?: string } | null)?.data_source : undefined} onZeroSensors={started && !paused && !isV4Family(livePhysicsVersion) ? () => { fetch(`${API}/residuals/zero`, { method: "POST" }).catch(() => {}); } : undefined} frame={started ? liveFrame : null} truth={started ? liveTruth : null} engine={started ? liveEngine : null} />
-        <ForecastPanel active={started && !paused && livePhysicsVersion === "v5"} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected)} />
+      </div>
+
+      <section className="grid gap-2 bg-[#050403] p-2 md:grid-cols-2">
+        <ForecastPanel active={started && !paused && livePhysicsVersion === "v5"} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected, (rawTelemetry as { margins?: Record<string, number> } | null)?.margins)} />
         <CopilotPanel />
         <AcousticPanel twinRpm={rawTelemetry?.engine_rpm} cylinders={4} />
         <EngineHeatmap engineModel={engineParam} telemetry={rawTelemetry} faultsPresent={aiResult?.status === "ok" ? (aiResult as { faults_present?: string[] }).faults_present : undefined} />
-      </div>
+      </section>
 
       <HealthVignette
         active={started && !paused && aiResult?.status === "ok"}

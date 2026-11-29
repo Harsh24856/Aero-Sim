@@ -25,6 +25,7 @@ export default function ForecastPanel({ active, trigger }: { active: boolean; tr
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `forecast failed (${res.status})`);
+      if (!Array.isArray(body.lines) || !Array.isArray(body.options)) throw new Error("forecast unavailable");
       if (startedLive && !live.current) return; // trouble cleared while in flight: drop the stale advice
       setData(body as Forecast);
       setError(null);

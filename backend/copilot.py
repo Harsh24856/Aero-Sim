@@ -25,7 +25,7 @@ _client = None
 if _enabled:
     try:
         from groq import Groq
-        _client = Groq(api_key=GROQ_API_KEY)
+        _client = Groq(api_key=GROQ_API_KEY, max_retries=0)
     except Exception as exc:                      # pragma: no cover - import/credential shape
         print(f"[copilot] Groq client unavailable, using local answers: {exc}")
         _enabled = False
