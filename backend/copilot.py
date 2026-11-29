@@ -67,9 +67,13 @@ def build_context(telemetry, ai, advisory, limits, forecast) -> dict:
     tele = {c: round(float(telemetry[c]), 2) for c in CHANNELS
             if isinstance((telemetry or {}).get(c), (int, float))}
     margins = {}
+    lim = dict(limits)
+    # The oil-pressure floor is piecewise (same rule as the twin's margins()): the low floor applies below split rpm.
+    if "oil_press_min_low_bar" in lim and tele.get("engine_rpm", float("inf")) < lim.get("oil_press_split_rpm", 0):
+        lim["oil_press_min_bar"] = lim["oil_press_min_low_bar"]
     for key, (ch, above) in LIMIT_CH.items():
-        if key in limits and ch in tele:
-            margins[ch] = round(tele[ch] - limits[key] if above else limits[key] - tele[ch], 2)
+        if key in lim and ch in tele:
+            margins[ch] = round(tele[ch] - lim[key] if above else lim[key] - tele[ch], 2)
     ctx: dict[str, Any] = {"telemetry": tele or None, "limits": dict(limits), "margins_to_limit": margins}
     ai = ai or {}
     if ai.get("status") == "ok":

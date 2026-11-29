@@ -60,6 +60,13 @@ class CopilotTest(unittest.TestCase):
         for k in LIMITS:
             self.assertIn(k, self.ctx["limits"])
 
+    def test_oil_floor_is_piecewise(self):
+        lim = {**LIMITS, "oil_press_min_bar": 2.0, "oil_press_min_low_bar": 0.8, "oil_press_split_rpm": 3000}
+        low = copilot.build_context({"oil_pressure": 1.6, "engine_rpm": 2000}, None, None, lim, None)
+        self.assertEqual(low["margins_to_limit"]["oil_pressure"], 0.8)
+        high = copilot.build_context({"oil_pressure": 1.6, "engine_rpm": 5000}, None, None, lim, None)
+        self.assertEqual(high["margins_to_limit"]["oil_pressure"], -0.4)
+
     def test_local_answer_cites_numbers(self):
         r = copilot.ask("why is oil pressure dropping?", self.ctx)
         self.assertEqual(r["source"], "local")

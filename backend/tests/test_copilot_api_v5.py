@@ -35,6 +35,8 @@ def fake_ai(request: httpx.Request) -> httpx.Response:
 class CopilotApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        import copilot
+        copilot._client = None      # load_dotenv() in copilot may have re-read a real GROQ_API_KEY
         main.ai_client = httpx.AsyncClient(transport=httpx.MockTransport(fake_ai))
         cls.client = TestClient(main.app)
         cls.client.__enter__()

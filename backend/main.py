@@ -1915,7 +1915,8 @@ async def copilot_ask(req: CopilotRequest):
     """Short grounded answer about the running engine; always 200, local template when Groq is off or fails."""
     tele, ai = state["last_good_telemetry"], state["last_ai_result"]
     spec = getattr(getattr(twin, "eng", None), "spec", None)
-    limits = {k: getattr(spec, k) for k in ("cht_limit_c", "egt_limit_c", "oil_temp_limit_c", "oil_press_min_bar")
+    limits = {k: getattr(spec, k) for k in ("cht_limit_c", "egt_limit_c", "oil_temp_limit_c", "oil_press_min_bar",
+                                  "oil_press_min_low_bar", "oil_press_split_rpm")
               if hasattr(spec, k)}
     try:
         adv = advisory.build_advisory(ai, tele, state["residuals"]) if tele else None
