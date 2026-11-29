@@ -17,10 +17,12 @@ class View3DBoundary extends Component<{ children: ReactNode }, { failed: boolea
   componentDidCatch(e: Error) { console.warn(`Engine heatmap 3D view unavailable: ${e.message}`); }
   render() {
     return this.state.failed
-      ? <div className="flex h-full items-center justify-center text-xs opacity-70">3D view unavailable</div>
+      ? <Unavailable />
       : this.props.children;
   }
 }
+
+const Unavailable = () => <div className="flex h-full items-center justify-center text-xs opacity-70">3D view unavailable</div>;
 
 const GROUP_LABEL: Record<string, string> = {
   cylinder: "Cylinders", exhaust: "Exhaust", oil: "Oil system", ignition: "Ignition", intake: "Intake",
