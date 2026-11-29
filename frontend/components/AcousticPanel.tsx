@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { estimateRpm, misfireScore, MISFIRE_THRESHOLD } from "@/lib/acoustic";
-import { gateWindow } from "@/lib/acousticGate";
+import { gateWindow, MIN_CONFIDENCE } from "@/lib/acousticGate";
 
 export { MIN_CONFIDENCE } from "@/lib/acousticGate";
 const FFT_SIZE = 16384; // the estimator collapses at small sizes
@@ -41,7 +41,7 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
       const mag = new Float32Array(db.length);
       for (let i = 0; i < db.length; i++) mag[i] = Number.isFinite(db[i]) ? 10 ** (db[i] / 20) : 0; // dB -> linear, -Infinity -> 0
       const est = estimateRpm(mag, ctx.sampleRate, FFT_SIZE, cylinders);
-      const score = est ? misfireScore(mag, ctx.sampleRate, FFT_SIZE, est.rpm, cylinders) : 0;
+      const score = est && est.confidence >= MIN_CONFIDENCE ? misfireScore(mag, ctx.sampleRate, FFT_SIZE, est.rpm, cylinders) : 0;
       const g = gateWindow(est, score, MISFIRE_THRESHOLD, count);
       count = g.count;
       setReading(g.gated ? est : null);
@@ -54,25 +54,29 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = FFT_SIZE;
     analyser.smoothingTimeConstant = 0;
-    res.current.ctx = ctx;
-    return { ctx, analyser };
+    return { ctx, analyser }; // caller registers ctx in res only after its generation check
   }
 
   async function startMic() {
     stop();
     setError(null);
     const my = gen.current;
+    let stream: MediaStream | undefined;
+    let ctx: AudioContext | undefined;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       if (my !== gen.current) { stream.getTracks().forEach((t) => t.stop()); return; }
+      const s = setup();
+      ctx = s.ctx;
       res.current.stream = stream;
-      const { ctx, analyser } = setup();
-      ctx.createMediaStreamSource(stream).connect(analyser); // not routed to speakers: no feedback
+      res.current.ctx = ctx;
+      ctx.createMediaStreamSource(stream).connect(s.analyser); // not routed to speakers: no feedback
       setListening(true);
-      run(ctx, analyser, MIC_MS);
+      run(ctx, s.analyser, MIC_MS);
     } catch {
+      if (my !== gen.current) { stream?.getTracks().forEach((t) => t.stop()); ctx?.close().catch(() => {}); return; }
       stop();
       setError("Microphone blocked — use an audio file");
     }
@@ -82,22 +86,28 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
     stop();
     setError(null);
     const my = gen.current;
+    let ctx: AudioContext | undefined;
     try {
       const bytes = await file.arrayBuffer();
-      const { ctx, analyser } = setup();
+      if (my !== gen.current) return;
+      const s = setup();
+      ctx = s.ctx;
       const buf = await ctx.decodeAudioData(bytes);
       if (my !== gen.current) { ctx.close().catch(() => {}); return; }
+      res.current.ctx = ctx;
       const src = ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(analyser);
-      analyser.connect(ctx.destination); // same analysed path, audible to the judge
+      src.connect(s.analyser);
+      s.analyser.connect(ctx.destination); // same analysed path, audible to the judge
       src.onended = stop;
       res.current.src = src;
       await ctx.resume();
+      if (my !== gen.current) return; // stop() already closed ctx via res
       src.start();
       setListening(true);
-      run(ctx, analyser, FILE_MS);
+      run(ctx, s.analyser, FILE_MS);
     } catch {
+      if (my !== gen.current) { ctx?.close().catch(() => {}); return; }
       stop();
       setError("Could not decode that audio file");
     }
