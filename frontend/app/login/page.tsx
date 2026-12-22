@@ -4,8 +4,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import Backdrop from "@/components/Backdrop";
 import { supabase } from "@/lib/supabase";
-import { Eye, EyeOff, Lock, Mail, User, Zap } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 
 function getAuthErrorMessage(message: string, mode: "login" | "signup") {
   if (mode === "signup" && message.toLowerCase().includes("rate limit")) {
@@ -36,8 +37,8 @@ function SwitchMark() {
   );
 }
 
-const field = "login-field w-full rounded border border-outline-variant/50 bg-black/45 py-2.5 pl-10 pr-3 text-sm text-primary placeholder:text-on-surface-variant/80 outline-none transition-all duration-200 focus:border-tertiary";
-const label = "mb-1.5 block font-mono text-[11px] uppercase tracking-[0.14em] text-on-surface-variant";
+const field = "field !pl-10";
+const label = "mb-2 block text-sm font-medium text-primary";
 const icon = "pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant/80 transition-colors peer-focus:text-tertiary";
 
 // Switch choreography (ms), from the reference video: form out, mark in and flare, form in.
@@ -131,12 +132,8 @@ export default function LoginPage() {
   const d = (ms: number) => ({ animationDelay: `${ms}ms` });
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center overflow-hidden">
-      {/* Grid + ambient glow (the original login background) */}
-      <div className="absolute inset-0 grid-bg pointer-events-none opacity-50 z-0" />
-      <div className="absolute inset-0 pointer-events-none z-0">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-64 bg-tertiary/10 rounded-full blur-[80px]" />
-      </div>
+    <main id="main" className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden">
+      <Backdrop kind="silk" className="![mask-image:none] opacity-55" />
 
       <Link href="/home" className="absolute left-5 top-5 z-20 opacity-80 transition-opacity hover:opacity-100" aria-label="AERO-SIM home">
         <Image src="/aero-sim-logo-bar.svg" alt="AERO-SIM" width={120} height={28} priority />
@@ -157,12 +154,11 @@ export default function LoginPage() {
                     eases to its height; the key remounts it so its entrance plays when revealed. */}
                 <div key={`${mode}-${phase === "mark" ? "m" : "f"}`}
                      className={phase === "out" ? "login-out" : phase === "mark" ? "invisible" : ""}>
-                  {(
                     <>
-                      <h1 className="login-in font-headline-display text-[28px] font-bold uppercase tracking-tight text-primary" style={d(0)}>
-                        {mode === "login" ? <>Welcome <span className="text-tertiary">Back</span></> : <>Create <span className="text-tertiary">Account</span></>}
+                      <h1 className="login-in font-headline-display text-3xl font-semibold tracking-tight text-primary" style={d(0)}>
+                        {mode === "login" ? "Welcome back" : "Create account"}
                       </h1>
-                      <p className="login-in mt-1 text-[13px] text-on-surface-variant" style={d(50)}>
+                      <p className="login-in mt-2 text-on-surface-variant" style={d(50)}>
                         {mode === "login"
                           ? "Sign in to fly your engines and see their history."
                           : "Keep your engines, flights and telemetry in one place."}
@@ -174,7 +170,7 @@ export default function LoginPage() {
                             <label htmlFor="name" className={label}>Pilot name</label>
                             <div className="relative">
                               <input id="name" type="text" required value={name} onChange={(e) => setName(e.target.value)}
-                                placeholder="e.g. John Doe" className={`peer ${field}`} />
+                                autoComplete="name" className={`peer ${field}`} />
                               <User size={15} className={icon} />
                             </div>
                           </div>
@@ -190,11 +186,11 @@ export default function LoginPage() {
                         </div>
 
                         <div className="login-in" style={d(160)}>
-                          <div className="mb-1.5 flex items-center justify-between">
-                            <label htmlFor="password" className="font-mono text-[11px] uppercase tracking-[0.14em] text-on-surface-variant">Password</label>
+                          <div className="mb-2 flex items-center justify-between">
+                            <label htmlFor="password" className="text-sm font-medium text-primary">Password</label>
                             {mode === "login" && (
                               <button type="button" onClick={forgotPassword}
-                                className="-my-2 -mr-2 p-2 text-[12px] text-on-surface-variant transition-colors hover:text-tertiary">
+                                className="-my-2 -mr-2 p-2 text-sm text-on-surface-variant transition-colors hover:text-tertiary">
                                 Forgot password?
                               </button>
                             )}
@@ -207,7 +203,7 @@ export default function LoginPage() {
                               className={`peer ${field} pr-10`} />
                             <Lock size={15} className={icon} />
                             <button type="button" onClick={() => setShowPassword((v) => !v)}
-                              className="absolute right-1 top-1/2 -translate-y-1/2 grid h-9 w-9 place-items-center rounded text-on-surface-variant/80 transition-colors hover:text-primary"
+                              className="absolute right-0.5 top-1/2 -translate-y-1/2 grid h-11 w-11 place-items-center rounded text-on-surface-variant/80 transition-colors hover:text-primary"
                               aria-label={showPassword ? "Hide password" : "Show password"}>
                               {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                             </button>
@@ -215,35 +211,35 @@ export default function LoginPage() {
                         </div>
 
                         {error && (
-                          <div role="alert" className="rounded border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12px] leading-relaxed text-red-300">
+                          <div role="alert" className="rounded border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm leading-relaxed text-red-300">
                             {error}
                           </div>
                         )}
                         {notice && (
-                          <div role="status" className="rounded border border-tertiary/30 bg-tertiary/10 px-3 py-2 text-[12px] leading-relaxed text-[#ffd9a8]">
+                          <div role="status" className="rounded border border-tertiary/30 bg-tertiary/10 px-3 py-2.5 text-sm leading-relaxed text-[#ffd9a8]">
                             {notice}
                           </div>
                         )}
 
                         <button type="submit" disabled={loading}
-                          className="login-in login-cta group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded py-3 text-[11px] font-bold uppercase tracking-[0.12em] text-black transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:hover:translate-y-0"
+                          className="login-in login-cta group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-lg py-3 text-[0.95rem] font-semibold text-[#140a02] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:hover:translate-y-0"
                           style={d(200)}>
                           <span className="login-shine" aria-hidden />
                           {loading
                             ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-black/30 border-t-black" aria-label="Please wait" />
-                            : <><Zap size={14} className="fill-black" /> {mode === "login" ? "Sign in" : "Create account"}</>}
+                            : mode === "login" ? "Sign in" : "Create account"}
                         </button>
                       </form>
 
                       <div className="login-in my-5 flex items-center gap-3" style={d(240)}>
                         <div className="h-px flex-1 bg-outline-variant/40" />
-                        <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-on-surface-variant/80">or</span>
+                        <span className="text-sm text-on-surface-variant">or</span>
                         <div className="h-px flex-1 bg-outline-variant/40" />
                       </div>
 
                       <div className="login-in grid grid-cols-2 gap-3" style={d(270)}>
                         <button type="button" onClick={() => oauth("google")} disabled={oauthLoading !== null}
-                          className="flex items-center justify-center gap-2 rounded border border-outline-variant/50 bg-white/[0.03] py-2.5 text-[13px] font-medium text-primary transition-all duration-200 hover:-translate-y-0.5 hover:border-tertiary/60 hover:bg-white/[0.07] disabled:opacity-50">
+                          className="flex items-center justify-center gap-2 min-h-11 rounded-lg border border-outline-variant bg-white/[0.03] py-2.5 text-sm font-medium text-primary transition-all duration-200 hover:-translate-y-0.5 hover:border-tertiary/60 hover:bg-white/[0.07] disabled:opacity-50">
                           <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
                             <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.9c1.7-1.57 2.7-3.87 2.7-6.62z"/>
                             <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.9-2.26c-.8.54-1.84.86-3.06.86-2.35 0-4.34-1.59-5.05-3.72H.96v2.33A9 9 0 0 0 9 18z"/>
@@ -253,7 +249,7 @@ export default function LoginPage() {
                           {oauthLoading === "google" ? "Redirecting..." : "Google"}
                         </button>
                         <button type="button" onClick={() => oauth("github")} disabled={oauthLoading !== null}
-                          className="flex items-center justify-center gap-2 rounded border border-outline-variant/50 bg-white/[0.03] py-2.5 text-[13px] font-medium text-primary transition-all duration-200 hover:-translate-y-0.5 hover:border-tertiary/60 hover:bg-white/[0.07] disabled:opacity-50">
+                          className="flex items-center justify-center gap-2 min-h-11 rounded-lg border border-outline-variant bg-white/[0.03] py-2.5 text-sm font-medium text-primary transition-all duration-200 hover:-translate-y-0.5 hover:border-tertiary/60 hover:bg-white/[0.07] disabled:opacity-50">
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                             <path d="M12 0C5.37 0 0 5.373 0 12c0 5.303 3.438 9.8 8.205 11.387.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222 0 1.606-.015 2.896-.015 3.286 0 .315.216.69.825.572C20.565 21.795 24 17.298 24 12c0-6.627-5.373-12-12-12z"/>
                           </svg>
@@ -261,14 +257,13 @@ export default function LoginPage() {
                         </button>
                       </div>
 
-                      <p className="login-in mt-6 text-center font-mono text-[11px] text-on-surface-variant" style={d(300)}>
+                      <p className="login-in mt-6 text-center text-sm text-on-surface-variant" style={d(300)}>
                         {mode === "login" ? "No account yet? " : "Already have an account? "}
                         <button type="button" onClick={switchMode} className="-my-2 p-2 font-bold text-tertiary hover:underline">
                           {mode === "login" ? "Create one" : "Sign in"}
                         </button>
                       </p>
                     </>
-                  )}
                 </div>
               </div>
             </div>
@@ -276,8 +271,8 @@ export default function LoginPage() {
         </div>
 
         <p className="mt-6 text-center">
-          <Link href="/home" className="inline-block p-3 font-mono text-[11px] uppercase tracking-wider text-on-surface-variant/80 transition-colors hover:text-tertiary">
-            Browse without an account &rarr;
+          <Link href="/home" className="inline-block rounded-lg bg-background/70 px-4 py-3 text-sm text-primary/90 transition-colors hover:text-tertiary">
+            Browse without an account
           </Link>
         </p>
       </div>
@@ -287,16 +282,16 @@ export default function LoginPage() {
           clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
           background: linear-gradient(160deg, rgba(255,179,71,.55), rgba(255,255,255,.08) 35%, rgba(255,255,255,.05) 65%, rgba(255,97,27,.4)); }
         .login-card { clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
-          background: linear-gradient(160deg, rgba(28,20,15,.72), rgba(10,9,8,.8)); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); }
+          background: linear-gradient(160deg, rgba(26,19,14,.96), rgba(12,10,8,.97)); }
         .login-corner { position: absolute; width: 18px; height: 18px; background: linear-gradient(135deg, rgba(255,179,71,.55), rgba(255,97,27,.15)); z-index: 1; }
         .login-corner-tl { left: 4px; top: 4px; clip-path: polygon(0 0, 100% 0, 0 100%); }
         .login-corner-br { right: 4px; bottom: 4px; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
         @keyframes login-card-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
 
         .login-in { opacity: 0; animation: login-rise .5s cubic-bezier(.2,.8,.2,1) forwards; }
-        @keyframes login-rise { from { opacity: 0; transform: translateY(12px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+        @keyframes login-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
         .login-out { animation: login-fade-out ${OUT_MS}ms ease forwards; }
-        @keyframes login-fade-out { to { opacity: 0; transform: translateY(-8px); filter: blur(6px); } }
+        @keyframes login-fade-out { to { opacity: 0; transform: translateY(-8px); } }
 
         .login-half-a { animation: login-half-a ${MARK_MS}ms cubic-bezier(.2,.9,.2,1) both; }
         .login-half-b { animation: login-half-b ${MARK_MS}ms cubic-bezier(.2,.9,.2,1) both; }
@@ -306,7 +301,6 @@ export default function LoginPage() {
           animation: login-flare ${MARK_MS}ms ease-out both; }
         @keyframes login-flare { 0%, 45% { opacity: 0; transform: scale(.2); } 65% { opacity: 1; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.6); } }
 
-        .login-field:focus { box-shadow: 0 0 0 3px rgba(255,145,0,.15), 0 0 18px rgba(255,145,0,.12); }
         .login-cta { background: linear-gradient(90deg, #ffb347, #FF9100 45%, #ff611b); box-shadow: 0 8px 24px -8px rgba(255,120,0,.6); }
         .login-cta:hover { box-shadow: 0 12px 32px -8px rgba(255,120,0,.85); }
         .login-shine { position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.45) 50%, transparent 70%); transform: translateX(-120%); }

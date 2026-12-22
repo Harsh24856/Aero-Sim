@@ -1,17 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Film, RefreshCw, Sparkles, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
-import { missionName } from "@/lib/missionPresets";
-import Navbar from "@/components/Navbar";
-import { engineHoursFlown, engineHoursOf, flightHours, formatLifeScale, formatSimClock, isV4Family, modelVersionOf, rulPercentOf, tboHoursOf, usesEngineHours } from "@/lib/timeScale";
-import ModelBadge from "@/components/ModelBadge";
-import { formatRul, isRulOutOfRange } from "@/lib/units";
+import { AlertTriangle, CheckCircle2, Film, RefreshCw } from "lucide-react";
+import FlightPage, { Stat } from "@/components/FlightPage";
 import { API } from "@/lib/api";
-
+import { pct, rulOf, when } from "@/lib/runs";
+import { supabase } from "@/lib/supabase";
+import { engineHoursFlown, engineHoursOf, flightHours, formatLifeScale, formatSimClock, isV4Family, modelVersionOf, tboHoursOf, usesEngineHours } from "@/lib/timeScale";
+import { formatRul, isRulOutOfRange } from "@/lib/units";
 
 type GroqResult = {
   status?: string;
@@ -47,11 +45,7 @@ type SimRow = {
   groq_result: GroqResult | null;
 };
 
-const RISK_STYLE: Record<string, string> = {
-  low: "text-[#7fc87f] border-[#2f4a30] bg-[#0d150e]",
-  moderate: "text-[#ffd27a] border-[#84642c] bg-[#1c1710]",
-  high: "text-[#ff9a72] border-[#84432c] bg-[#21130f]",
-};
+const RISK_CHIP: Record<string, string> = { low: "chip-ok", moderate: "chip-on", high: "chip-bad" };
 
 export default function MissionReportPage() {
   const params = useParams();
@@ -59,7 +53,6 @@ export default function MissionReportPage() {
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
   const [sim, setSim] = useState<SimRow | null>(null);
   const [regenerating, setRegenerating] = useState(false);
   const [regenError, setRegenError] = useState<string | null>(null);
@@ -82,7 +75,6 @@ export default function MissionReportPage() {
       if (!session) { router.push("/login"); return; }
       const row = await fetchSim();
       if (cancelled) return;
-      if (!row) { setNotFound(true); setLoading(false); return; }
       setSim(row);
       setLoading(false);
     })();
@@ -130,216 +122,93 @@ export default function MissionReportPage() {
   const wear = typeof sim?.final_telemetry?.wear === "number" ? (sim.final_telemetry.wear as number) : null;
   const simSeconds = typeof sim?.final_telemetry?.time === "number" ? (sim.final_telemetry.time as number) : null;
   const version = modelVersionOf(sim);
-  const rulPct = sim?.final_rul_hours != null
-    ? rulPercentOf(sim.final_rul_hours, version, simSeconds ?? undefined, tboHoursOf(sim))
-    : null;
+
+  const v4 = isV4Family(version);
+  const hours = engineHoursOf(sim);
+  const flown = engineHoursFlown(sim);
 
   return (
-    <>
-      <Navbar />
-      <main className="pt-16 relative min-h-screen">
-        <div className="absolute inset-0 grid-bg pointer-events-none opacity-50 z-0" />
-        <div className="relative z-10 max-w-5xl mx-auto px-4 md:px-6 py-12">
+    <FlightPage back={{ href: "/mission", label: "Back to missions" }} title="Mission report" sim={sim} loading={loading}
+      actions={sim && <Link href={`/mission/replay/${sim.id}`} className="btn btn-ghost"><Film size={16} aria-hidden /> Replay</Link>}>
+      {sim && (
+        <>
+          <dl className="card mt-10 grid gap-8 p-6 sm:grid-cols-2 md:p-8 lg:grid-cols-[1.2fr_1fr_1.4fr_1fr]">
+            <Stat big label="Final health" value={pct(sim.final_health_percent)} />
+            {/* The percentage the cockpit shows; the hours below stay on the model's own scale. */}
+            <Stat label="Remaining life" value={pct(rulOf(sim))}>
+              {sim.final_rul_hours !== null && (
+                <>{formatRul(sim.final_rul_hours, version)}{isRulOutOfRange(sim.final_rul_hours, version, tboHoursOf(sim)) && ", extrapolated"}</>
+              )}
+            </Stat>
+            {usesEngineHours(version) ? (
+              <Stat label="Engine hours" value={hours == null ? "--" : `${hours.toFixed(1)} h`}>
+                {v4 && sim.start_engine_hours != null && (
+                  <>
+                    From {sim.start_engine_hours.toFixed(1)} h{flown != null && `, +${flown.toFixed(1)} h this flight`}<br />
+                    {formatLifeScale(sim.life_scale)}{sim.scenario && `, ${sim.scenario.replace(/_/g, " ")}`}<br />
+                  </>
+                )}
+                {simSeconds !== null && `${formatSimClock(simSeconds)} ${v4 ? "of flight" : "simulated"}`}
+              </Stat>
+            ) : (
+              <Stat label="Mission time" value={simSeconds === null ? "--" : `${simSeconds.toFixed(0)} s`}>
+                {simSeconds !== null && `${flightHours(simSeconds, version).toFixed(2)} h real`}
+              </Stat>
+            )}
+            <Stat label="Accumulated wear" value={wear === null ? "--" : wear.toFixed(4)} />
+          </dl>
 
-          <Link href="/mission" className="inline-flex items-center gap-2 text-on-surface-variant hover:text-primary transition-colors text-[12px] mb-6">
-            <ArrowLeft className="h-4 w-4" /> Back to missions
-          </Link>
+          <section className="mt-14">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <h2 className="h2">Post-flight analysis</h2>
+              <button type="button" onClick={regenerate} disabled={regenerating} className="btn btn-ghost">
+                <RefreshCw size={15} aria-hidden className={regenerating ? "animate-spin" : ""} /> {regenerating ? "Generating..." : "Regenerate"}
+              </button>
+            </div>
+            {regenError && <p role="alert" className="mt-3 text-[#ff9a72]">{regenError}</p>}
 
-          {loading && <div className="text-on-surface-variant text-[13px]">Loading report&hellip;</div>}
-          {notFound && <div className="text-on-surface-variant text-[13px]">Mission not found.</div>}
-
-          {!loading && !notFound && sim && (
-            <>
-              <header className="flex flex-wrap items-start justify-between gap-4 mb-8">
-                <div>
-                  <h1 className="font-headline-display text-[26px] md:text-[32px] font-bold text-primary uppercase tracking-tight">
-                    Mission Report
-                    <span className="ml-3 text-[12px] font-mono text-tertiary/70 align-middle">ID #{sim.id}</span>
-                  </h1>
-                  <div className="text-[12px] text-on-surface-variant mt-1">
-                    {missionName(sim.mission) && <span className="text-tertiary">{missionName(sim.mission)} &middot; </span>}
-                    {sim.engine_model.replace(/_/g, " ")}<ModelBadge version={version} /> &middot; {new Date(sim.started_at).toLocaleString()}
-                    {sim.outcome && <> &middot; {sim.outcome.toUpperCase()}</>}
-                  </div>
-                </div>
-                <Link
-                  href={`/mission/replay/${sim.id}`}
-                  className="rounded bg-surface/80 border border-outline-variant/30 px-5 py-2.5 text-[11px] font-bold uppercase tracking-[0.1em] text-on-surface-variant hover:text-primary transition-all flex items-center gap-2"
-                >
-                  <Film className="h-4 w-4" /> Replay
-                </Link>
-              </header>
-
-              {/* headline stats */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-                <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant">Final Health</div>
-                  <div className="text-3xl font-bold text-primary">
-                    {sim.final_health_percent === null ? "--" : `${sim.final_health_percent.toFixed(0)}%`}
-                  </div>
-                </div>
-                <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant">Final RUL</div>
-                  {/* Same self-normalising percentage ai.py computes and the cockpit
-                      shows - one scale everywhere. Raw hours are given on the model's
-                      OWN scale underneath; they are not converted to real-world hours,
-                      because that mapping breaks above ai.py's 5.556 sim h ceiling. */}
-                  <div className="text-3xl font-bold text-primary">
-                    {rulPct == null ? "--" : `${rulPct.toFixed(0)}%`}
-                  </div>
-                  {sim.final_rul_hours !== null && (
-                    <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant mt-1">
-                      {formatRul(sim.final_rul_hours, version)}
-                      {isRulOutOfRange(sim.final_rul_hours, version, tboHoursOf(sim)) && (
-                        <span className="text-tertiary"> &middot; extrapolated</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-                <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  {usesEngineHours(version) ? (
-                    <>
-                      {/* v3: engine hours on the engine (wear x TBO) - the clock RUL counts on. */}
-                      <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant">Engine Hours</div>
-                      <div className="text-3xl font-bold text-primary">
-                        {engineHoursOf(sim) == null ? "--" : `${(engineHoursOf(sim) as number).toFixed(1)}h`}
-                      </div>
-                      {isV4Family(version) && sim.start_engine_hours != null && (
-                        <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant mt-1">
-                          {sim.start_engine_hours.toFixed(1)} &rarr; {sim.end_engine_hours != null ? sim.end_engine_hours.toFixed(1) : "--"} h
-                          {engineHoursFlown(sim) != null ? ` (+${(engineHoursFlown(sim) as number).toFixed(1)})` : ""}
-                          {" "}&middot; {formatLifeScale(sim.life_scale)}
-                          {sim.scenario ? ` \u00b7 ${sim.scenario.replace(/_/g, " ")}` : ""}
-                        </div>
-                      )}
-                      {simSeconds !== null && (
-                        <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant mt-1">
-                          {isV4Family(version) ? "flight" : "sim"} {formatSimClock(simSeconds)}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant">Mission Time</div>
-                      <div className="text-3xl font-bold text-primary">
-                        {simSeconds === null ? "--" : `${simSeconds.toFixed(0)}s`}
-                      </div>
-                      {simSeconds !== null && (
-                        <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant mt-1">
-                          {flightHours(simSeconds, version).toFixed(2)} h real
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-                <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant">Accumulated Wear</div>
-                  <div className="text-3xl font-bold text-primary">{wear === null ? "--" : wear.toFixed(4)}</div>
-                </div>
+            {!g && (
+              <div role="status" className="mt-6 grid gap-3">
+                <p className="text-on-surface-variant">Writing the analysis. It runs after a mission ends and takes a few seconds.</p>
+                <div className="skel h-8 max-w-xl" /><div className="skel h-24" />
               </div>
-
-              {/* AI narrative */}
-              <section className="mb-8">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-sm font-bold text-primary uppercase tracking-[0.1em] flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-tertiary" /> Post-Flight Analysis
-                  </h2>
-                  <button
-                    onClick={regenerate}
-                    disabled={regenerating}
-                    className="rounded bg-surface/80 border border-outline-variant/30 px-4 py-2 text-[11px] font-bold uppercase tracking-[0.1em] text-on-surface-variant hover:text-primary transition-all disabled:opacity-40 flex items-center gap-2"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${regenerating ? "animate-spin" : ""}`} />
-                    {regenerating ? "Generating" : "Regenerate"}
-                  </button>
+            )}
+            {g && g.status !== "ok" && (
+              <div className="card mt-6 p-6">
+                <p className="h3">Analysis unavailable</p>
+                <p className="mt-2 text-on-surface-variant">{g.reason ?? "The report service gave no reason."}</p>
+              </div>
+            )}
+            {g && g.status === "ok" && (
+              <div className="mt-6">
+                {/* Plain text only: third-party model output, never dangerouslySetInnerHTML. */}
+                <p className="max-w-[48ch] text-2xl leading-snug text-primary">{g.headline}</p>
+                {g.risk && <span className={`chip mt-4 ${RISK_CHIP[g.risk] ?? ""}`}>{g.risk} risk</span>}
+                <p className="mt-4 max-w-[70ch] whitespace-pre-line leading-relaxed text-on-surface-variant">{g.summary}</p>
+                <div className="mt-10 grid gap-10 md:grid-cols-2">
+                  <Points title="Findings" items={g.findings} icon={<AlertTriangle size={16} className="mt-1 shrink-0 text-tertiary" aria-hidden />} />
+                  <Points title="Recommendations" items={g.recommendations} icon={<CheckCircle2 size={16} className="mt-1 shrink-0 text-[#93d293]" aria-hidden />} />
                 </div>
+                <p className="mt-10 text-sm text-on-surface-variant">
+                  Generated by {g.model}{g.generated_at && `, ${when(g.generated_at)}`}{g.recovered && ", recovered from a malformed response"}
+                </p>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </FlightPage>
+  );
+}
 
-                {regenError && (
-                  <div className="mb-3 text-[12px] text-[#ff9a72]">{regenError}</div>
-                )}
-
-                {!g && (
-                  <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5 flex items-center gap-3">
-                    <RefreshCw className="h-4 w-4 text-tertiary animate-spin" />
-                    <p className="text-[13px] text-on-surface-variant">
-                      Generating post-flight analysis&hellip; This runs in the background after a
-                      mission ends, so it may take a few seconds to appear.
-                    </p>
-                  </div>
-                )}
-
-                {g && g.status !== "ok" && (
-                  <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5 flex items-start gap-3">
-                    <AlertTriangle className="h-4 w-4 text-tertiary shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-[13px] text-primary mb-1">Analysis unavailable</p>
-                      <p className="text-[12px] text-on-surface-variant">{g.reason ?? "Unknown reason."}</p>
-                    </div>
-                  </div>
-                )}
-
-                {g && g.status === "ok" && (
-                  <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                    <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
-                      {/* Plain text only - this is third-party model output rendered
-                          next to first-party telemetry; never dangerouslySetInnerHTML. */}
-                      <h3 className="text-primary font-bold text-[15px] leading-snug flex-1 min-w-0">
-                        {g.headline}
-                      </h3>
-                      {g.risk && (
-                        <span className={`shrink-0 rounded border px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.1em] ${RISK_STYLE[g.risk] ?? RISK_STYLE.low}`}>
-                          {g.risk} risk
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-[13px] leading-relaxed text-on-surface-variant whitespace-pre-line mb-5">
-                      {g.summary}
-                    </p>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="bg-surface/60 border border-outline-variant/30 rounded p-4">
-                        <div className="text-[11px] uppercase tracking-[0.1em] text-tertiary/80 mb-2">Findings</div>
-                        <ul className="space-y-2">
-                          {(g.findings ?? []).map((f, i) => (
-                            <li key={i} className="flex gap-2 text-[12px] text-on-surface-variant leading-relaxed">
-                              <AlertTriangle className="h-3.5 w-3.5 text-tertiary shrink-0 mt-0.5" />
-                              <span>{f}</span>
-                            </li>
-                          ))}
-                          {(g.findings ?? []).length === 0 && (
-                            <li className="text-[12px] text-on-surface-variant">None recorded.</li>
-                          )}
-                        </ul>
-                      </div>
-                      <div className="bg-surface/60 border border-outline-variant/30 rounded p-4">
-                        <div className="text-[11px] uppercase tracking-[0.1em] text-tertiary/80 mb-2">Recommendations</div>
-                        <ul className="space-y-2">
-                          {(g.recommendations ?? []).map((r, i) => (
-                            <li key={i} className="flex gap-2 text-[12px] text-on-surface-variant leading-relaxed">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-[#7fc87f] shrink-0 mt-0.5" />
-                              <span>{r}</span>
-                            </li>
-                          ))}
-                          {(g.recommendations ?? []).length === 0 && (
-                            <li className="text-[12px] text-on-surface-variant">None recorded.</li>
-                          )}
-                        </ul>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-outline-variant/20 text-[11px] uppercase tracking-[0.1em] text-on-surface-variant">
-                      Generated by {g.model}
-                      {g.generated_at && <> &middot; {new Date(g.generated_at).toLocaleString()}</>}
-                      {g.recovered && <> &middot; recovered from malformed response</>}
-                    </div>
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-        </div>
-      </main>
-    </>
+function Points({ title, items = [], icon }: { title: string; items?: string[]; icon: ReactNode }) {
+  return (
+    <div className="border-t border-outline-variant/60 pt-4">
+      <h3 className="h3">{title}</h3>
+      <ul className="mt-3 space-y-3">
+        {items.map((t, i) => <li key={i} className="flex gap-3 leading-relaxed text-on-surface-variant">{icon}<span>{t}</span></li>)}
+        {items.length === 0 && <li className="text-on-surface-variant">None recorded.</li>}
+      </ul>
+    </div>
   );
 }

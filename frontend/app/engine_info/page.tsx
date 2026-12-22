@@ -3,79 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Navbar from "@/components/Navbar";
-import EngineViewer from "@/components/EngineViewer";
-import EngineViewer912 from "@/components/EngineViewer912";
-import EngineViewer915 from "@/components/EngineViewer915";
-import EngineViewer916 from "@/components/EngineViewer916";
+import EngineViewer, { preloadEngine } from "@/components/EngineViewer";
+import { AI_SCORES, COMPARE_ROWS, ENGINES, HP_MAX, ppk } from "@/lib/engines";
 import { ArrowRight, ArrowUpRight, Check, Minus, X } from "lucide-react";
 import "./engine-info.css";
-
-/* ─── Data ────────────────────────────────────────────────────────────────────
-   Specs: BRP-Rotax sheets (Sources). Limits, TBO and fault counts: physics v5
-   (backend/physics_v5.py ENGINE_SPECS). AI numbers: each engine's v5 test card,
-   about 900 held-out flights (validation_v5/artifacts/<engine>b_specialists). */
-type Engine = {
-  id: string;
-  short: string;
-  name: string;
-  induction: string;
-  hp: number;
-  kw: number;
-  massKg: number;
-  torqueNm: number;
-  rpm: string;
-  critAlt: string;
-  tbo: string;
-  egt: string;
-  faults: number;
-  fuel: string;
-  useCase: string;
-  character: string;
-  model: string;
-  Viewer: React.ComponentType;
-};
-
-const ENGINES: Engine[] = [
-  {
-    id: "Rotax_912_ULS", short: "912 ULS", name: "Rotax 912 ULS", induction: "Naturally aspirated",
-    hp: 100, kw: 73.5, massKg: 56.6, torqueNm: 128, rpm: "5,800", critAlt: "None", tbo: "2,000 h", egt: "880 °C",
-    faults: 11, fuel: "Dual constant-depression carburettors",
-    useCase: "Light, long-endurance airframes where empty weight matters most.",
-    character: "Power follows air density. Climb and the engine breathes less air per stroke, so torque falls with altitude. The cleanest case for checking the core RPM, torque and power physics.",
-    model: "RPM, throttle and ambient density into a naturally aspirated torque map, then power from torque and speed.",
-    Viewer: EngineViewer912,
-  },
-  {
-    id: "Rotax_914_ULF", short: "914 F/UL", name: "Rotax 914 F/UL", induction: "Turbocharged, TCU regulated",
-    hp: 115, kw: 84.8, massKg: 64.0, torqueNm: 144, rpm: "5,800", critAlt: "15,000 ft", tbo: "2,000 h", egt: "950 °C",
-    faults: 13, fuel: "Dual carburettors with turbo control unit",
-    useCase: "Patrol airframes that need sea-level power up to mid altitude.",
-    character: "The turbo raises manifold pressure above ambient, so power no longer tracks density until the wastegate runs out of authority at critical altitude.",
-    model: "Manifold pressure is a live channel: boost limit, turbo lag and charge heat are modelled, not folded into one power number.",
-    Viewer: EngineViewer,
-  },
-  {
-    id: "Rotax_915_iS", short: "915 iS", name: "Rotax 915 iS", induction: "Turbocharged and intercooled",
-    hp: 141, kw: 104.0, massKg: 82.2, torqueNm: 172, rpm: "5,800", critAlt: "15,000 ft", tbo: "1,200 h", egt: "950 °C",
-    faults: 14, fuel: "Redundant electronic fuel injection",
-    useCase: "Medium-altitude, long-endurance airframes carrying heavy payloads.",
-    character: "The intercooler pulls compression heat out before combustion, which changes charge density and the boost-temperature balance. Redundant EFI meters fuel electronically.",
-    model: "Torque and fuel flow from RPM, throttle, altitude, MAP and intake air temperature; brake power computed from torque.",
-    Viewer: EngineViewer915,
-  },
-  {
-    id: "Rotax_916_iS", short: "916 iS", name: "Rotax 916 iS", induction: "Turbocharged high-output",
-    hp: 160, kw: 117.0, massKg: 85.8, torqueNm: 193, rpm: "5,800", critAlt: "15,000 ft", tbo: "2,000 h", egt: "950 °C",
-    faults: 14, fuel: "Dual redundant EFI",
-    useCase: "Maximum climb and payload; the most power per kilogram in the lineup.",
-    character: "19 hp more than the 915 iS for 3.6 kg more mass. Same engine schema as the 915, with its own torque and fuel maps and thermal feedback.",
-    model: "The shared turbo schema with high-resolution torque and fuel maps, altitude and MAP dependence, and thermal-state feedback.",
-    Viewer: EngineViewer916,
-  },
-];
-
-const HP_MAX = 160;
-const ppk = (e: Engine) => e.hp / e.massKg;
 
 // Test card per engine (held-out flights). Lower is better where `lower` is set.
 const METRICS: { key: string; label: string; unit: string; lower?: boolean }[] = [
@@ -86,12 +17,6 @@ const METRICS: { key: string; label: string; unit: string; lower?: boolean }[] =
   { key: "health", label: "Health error", unit: "wear condition", lower: true },
   { key: "rul", label: "Remaining life", unit: "error, % of TBO", lower: true },
 ];
-const SCORES: Record<string, { v: Record<string, string>; gates: string; miss?: string }> = {
-  Rotax_912_ULS: { v: { det: "0.967", diag: "0.834", sev: "0.082", sensor: "0.901", health: "0.028", rul: "10.9%" }, gates: "5 of 6", miss: "severity bias" },
-  Rotax_914_ULF: { v: { det: "0.978", diag: "0.842", sev: "0.073", sensor: "0.898", health: "0.029", rul: "9.3%" }, gates: "6 of 6" },
-  Rotax_915_iS: { v: { det: "0.975", diag: "0.808", sev: "0.090", sensor: "0.900", health: "0.030", rul: "10.5%" }, gates: "5 of 6", miss: "severity bias" },
-  Rotax_916_iS: { v: { det: "0.971", diag: "0.803", sev: "0.077", sensor: "0.892", health: "0.027", rul: "11.1%" }, gates: "4 of 6", miss: "air-filter recall, severity bias" },
-};
 
 const PIPELINE = [
   { title: "128-second window", body: "39 channels: flight state, atmosphere, thermal, powerplant, vibration, and 14 residuals against the healthy on-board twin." },
@@ -129,15 +54,6 @@ const SECTIONS = [
   { id: "sources", label: "Sources" },
 ];
 
-const COMPARE_ROWS: [string, (x: Engine) => string][] = [
-  ["Power", (x) => `${x.hp} hp · ${x.kw} kW`],
-  ["Torque", (x) => `${x.torqueNm} Nm`],
-  ["Dry mass", (x) => `${x.massKg} kg`],
-  ["Induction", (x) => x.induction],
-  ["vs 912", (x) => (x.hp === 100 ? "baseline" : `+${Math.round((x.hp / 100 - 1) * 100)}%`)],
-  ["TBO", (x) => x.tbo],
-];
-
 /* ─── Page ────────────────────────────────────────────────────────────────── */
 export default function EngineInfoPage() {
   const [sel, setSel] = useState(1); // the 914, the reference twin
@@ -172,27 +88,27 @@ export default function EngineInfoPage() {
   return (
     <>
       <Navbar />
-      <main className="ei relative pt-16">
+      <main id="main" className="ei relative pt-16">
         {/* ── Hero: the selected engine in 3D beside one line on what this page is ── */}
         <header className="relative mx-auto grid max-w-7xl grid-cols-1 items-center gap-10 px-4 pb-14 pt-10 md:px-6 lg:grid-cols-12 lg:pt-16">
           <div className="lg:col-span-5">
-            <h1 className="font-headline-display text-4xl font-bold uppercase leading-[0.95] tracking-tight text-primary md:text-6xl">
+            <h1 className="h1">
               Four Rotax engines, one twin.
             </h1>
             <p className="mt-5 max-w-[46ch] text-base leading-relaxed text-on-surface-variant">
               Specifications, physics and the AI models behind every engine in the simulator, with the scores each earned on flights it never saw.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link href={`/simulate?engine=${e.id}`} className="ei-btn ei-btn-primary">
+              <Link href={`/simulate?engine=${e.id}`} className="btn btn-primary">
                 Fly the {e.short} <ArrowRight size={16} aria-hidden />
               </Link>
-              <button type="button" onClick={() => go("compare")} className="ei-btn ei-btn-ghost">Compare engines</button>
+              <button type="button" onClick={() => go("compare")} className="btn btn-ghost">Compare engines</button>
             </div>
           </div>
 
-          <figure className="ei-stage lg:col-span-7">
-            <div className="absolute inset-0"><e.Viewer key={e.id} /></div>
-            <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 p-5">
+          <figure className="stage aspect-[4/3] lg:col-span-7">
+            <div className="absolute inset-0"><EngineViewer id={e.id} /></div>
+            <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 bg-gradient-to-t from-[#0b0908]/90 to-transparent p-5">
               <div>
                 <p className="font-headline-display text-2xl font-bold tracking-tight text-primary">{e.name}</p>
                 <p className="mt-0.5 text-sm text-on-surface-variant">{e.induction}</p>
@@ -218,12 +134,12 @@ export default function EngineInfoPage() {
         <div className="mx-auto max-w-7xl space-y-28 px-4 py-20 md:px-6">
           {/* ── Lineup: one power ladder; a rung selects its engine ── */}
           <section id="lineup" className="ei-sec">
-            <h2 className="ei-h2">Power climbs with complexity.</h2>
-            <p className="ei-lead">Each step up adds a system to model: a turbo, then an intercooler and injection, then more output from the same schema.</p>
+            <h2 className="h2">Power climbs with complexity.</h2>
+            <p className="lead">Each step up adds a system to model: a turbo, then an intercooler and injection, then more output from the same schema.</p>
             <ol className="mt-10 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-outline-variant/40 bg-outline-variant/40 lg:grid-cols-4">
               {ENGINES.map((x, i) => (
                 <li key={x.id} className="bg-background">
-                  <button type="button" onClick={() => pick(i, true)} aria-pressed={sel === i}
+                  <button type="button" onPointerEnter={() => preloadEngine(x.id)} onClick={() => pick(i, true)} aria-pressed={sel === i}
                     className={`ei-rung h-full w-full text-left ${sel === i ? "is-on" : ""}`}>
                     <span className="block h-1 origin-left bg-tertiary" style={{ transform: `scaleX(${x.hp / HP_MAX})` }} aria-hidden />
                     <span className="block p-5 md:p-6">
@@ -243,23 +159,23 @@ export default function EngineInfoPage() {
           {/* ── Selected engine ── */}
           <section id="engine" className="ei-sec">
             <div className="flex flex-wrap items-end justify-between gap-4">
-              <h2 className="ei-h2 normal-case">{e.name}</h2>
-              <div role="group" aria-label="Engine" className="ei-seg">
+              <h2 className="h2 normal-case">{e.name}</h2>
+              <div role="group" aria-label="Engine" className="seg">
                 {ENGINES.map((x, i) => (
                   <button key={x.id} type="button" aria-pressed={sel === i} onClick={() => pick(i)} className={sel === i ? "is-on" : ""}>{x.short}</button>
                 ))}
               </div>
             </div>
 
-            <div key={e.id} className="ei-swap mt-10 grid grid-cols-1 gap-12 lg:grid-cols-12">
+            <div key={e.id} className="enter mt-10 grid grid-cols-1 gap-12 lg:grid-cols-12">
               <div className="space-y-8 lg:col-span-5">
                 <p className="text-lg leading-relaxed text-primary/90">{e.character}</p>
                 <dl className="space-y-5 text-sm">
-                  <div><dt className="ei-k">How the twin models it</dt><dd className="mt-1.5 leading-relaxed text-on-surface-variant">{e.model}</dd></div>
-                  <div><dt className="ei-k">Fuel system</dt><dd className="mt-1.5 text-on-surface-variant">{e.fuel}</dd></div>
-                  <div><dt className="ei-k">Best fit</dt><dd className="mt-1.5 text-on-surface-variant">{e.useCase}</dd></div>
+                  <div><dt className="k">How the twin models it</dt><dd className="mt-1.5 leading-relaxed text-on-surface-variant">{e.model}</dd></div>
+                  <div><dt className="k">Fuel system</dt><dd className="mt-1.5 text-on-surface-variant">{e.fuel}</dd></div>
+                  <div><dt className="k">Best fit</dt><dd className="mt-1.5 text-on-surface-variant">{e.useCase}</dd></div>
                 </dl>
-                <Link href={`/simulate?engine=${e.id}`} className="ei-link">Fly the {e.short} <ArrowUpRight size={16} aria-hidden /></Link>
+                <Link href={`/simulate?engine=${e.id}`} className="link">Fly the {e.short} <ArrowUpRight size={16} aria-hidden /></Link>
               </div>
 
               <div className="grid grid-cols-2 gap-4 self-start sm:grid-cols-3 lg:col-span-7">
@@ -270,7 +186,7 @@ export default function EngineInfoPage() {
                 <Spec label="Full boost to" value={e.critAlt} />
                 <Spec label="Faults the AI names" value={`${e.faults}`} />
                 <div className="col-span-2 rounded-xl border border-outline-variant/40 p-5 sm:col-span-3">
-                  <p className="ei-k">Limits in the twin</p>
+                  <p className="k">Limits in the twin</p>
                   <p className="mt-2 font-mono text-sm leading-relaxed text-primary/90">
                     EGT {e.egt}, CHT 135 °C, oil 130 °C, oil pressure min 0.8 bar below 3,500 RPM and 2.0 bar above
                   </p>
@@ -281,7 +197,7 @@ export default function EngineInfoPage() {
 
           {/* ── Compare ── */}
           <section id="compare" className="ei-sec">
-            <h2 className="ei-h2">Side by side.</h2>
+            <h2 className="h2">Side by side.</h2>
             <div className="mt-10 overflow-x-auto rounded-xl border border-outline-variant/40">
               <table className="w-full min-w-[640px] table-fixed text-left text-sm">
                 <caption className="sr-only">Rotax engine comparison</caption>
@@ -320,8 +236,8 @@ export default function EngineInfoPage() {
 
           {/* ── AI twin ── */}
           <section id="ai" className="ei-sec">
-            <h2 className="ei-h2">Every engine has its own models.</h2>
-            <p className="ei-lead">Scores on about 900 flights each engine never trained on. The gate bars are fixed, and an engine only replaced its 914 stand-in after beating it on the same 22 flights.</p>
+            <h2 className="h2">Every engine has its own models.</h2>
+            <p className="lead">Scores on about 900 flights each engine never trained on. The gate bars are fixed, and an engine only replaced its 914 stand-in after beating it on the same 22 flights.</p>
 
             <ol className="mt-10 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-outline-variant/40 bg-outline-variant/40 md:grid-cols-4">
               {PIPELINE.map((p) => (
@@ -351,14 +267,14 @@ export default function EngineInfoPage() {
                         <span className="block font-normal text-on-surface-variant">{m.unit}{m.lower ? ", lower is better" : ""}</span>
                       </th>
                       {ENGINES.map((x, i) => (
-                        <td key={x.id} className={`ei-td font-mono text-base ${sel === i ? "bg-tertiary/[0.06] text-primary" : "text-primary/85"}`}>{SCORES[x.id].v[m.key]}</td>
+                        <td key={x.id} className={`ei-td font-mono text-base ${sel === i ? "bg-tertiary/[0.06] text-primary" : "text-primary/85"}`}>{AI_SCORES[x.id].v[m.key]}</td>
                       ))}
                     </tr>
                   ))}
                   <tr>
                     <th scope="row" className="ei-td font-medium text-primary">Gates passed</th>
                     {ENGINES.map((x, i) => {
-                      const s = SCORES[x.id];
+                      const s = AI_SCORES[x.id];
                       return (
                         <td key={x.id} className={`ei-td ${sel === i ? "bg-tertiary/[0.06]" : ""}`}>
                           <span className="inline-flex items-center gap-1.5 font-mono text-primary">
@@ -378,8 +294,8 @@ export default function EngineInfoPage() {
           {/* ── Physics ── */}
           <section id="physics" className="ei-sec grid grid-cols-1 gap-12 lg:grid-cols-12">
             <div className="lg:col-span-4">
-              <h2 className="ei-h2">The model learns torque. Physics does the rest.</h2>
-              <p className="ei-lead">Conservation laws are computed, not learned. Once the twin predicts torque from throttle, RPM and air state, shaft power follows exactly.</p>
+              <h2 className="h2">The model learns torque. Physics does the rest.</h2>
+              <p className="lead">Conservation laws are computed, not learned. Once the twin predicts torque from throttle, RPM and air state, shaft power follows exactly.</p>
             </div>
             <dl className="grid grid-cols-1 gap-x-10 gap-y-8 sm:grid-cols-2 lg:col-span-8">
               {FORMULAS.map((x) => (
@@ -393,7 +309,7 @@ export default function EngineInfoPage() {
 
           {/* ── Validation ── */}
           <section id="validation" className="ei-sec">
-            <h2 className="ei-h2">What has been checked, and what has not.</h2>
+            <h2 className="h2">What has been checked, and what has not.</h2>
             <ol className="mt-10 border-l border-outline-variant/50">
               {VALIDATION.map((v) => (
                 <li key={v.lvl} className="relative grid grid-cols-1 gap-2 pb-8 pl-8 last:pb-0 md:grid-cols-12 md:gap-6">
@@ -414,7 +330,7 @@ export default function EngineInfoPage() {
           {/* ── Sources and the way out ── */}
           <section id="sources" className="ei-sec grid grid-cols-1 gap-12 border-t border-outline-variant/40 pt-16 lg:grid-cols-12">
             <div className="lg:col-span-7">
-              <h2 className="ei-h2">Sources</h2>
+              <h2 className="h2">Sources</h2>
               <ul className="mt-6 space-y-3 text-sm text-on-surface-variant">
                 {ENGINES.map((x) => (
                   <li key={x.id}><span className="font-medium text-primary">{x.name}:</span> {x.kw} kW / {x.hp} hp at {x.rpm} RPM, {x.massKg} kg, {x.torqueNm} Nm. BRP-Rotax product specification sheet.</li>
@@ -426,8 +342,8 @@ export default function EngineInfoPage() {
               <p className="font-headline-display text-2xl font-bold uppercase tracking-tight text-primary">Take one up.</p>
               <p className="mt-2 text-sm leading-relaxed text-on-surface-variant">Fly any engine in the cockpit, inject a fault, and watch the twin and the AI respond.</p>
               <div className="mt-6 flex flex-wrap gap-3">
-                <Link href={`/simulate?engine=${e.id}`} className="ei-btn ei-btn-primary">Fly the {e.short} <ArrowRight size={16} aria-hidden /></Link>
-                <Link href="/engine" className="ei-btn ei-btn-ghost">Engine catalogue</Link>
+                <Link href={`/simulate?engine=${e.id}`} className="btn btn-primary">Fly the {e.short} <ArrowRight size={16} aria-hidden /></Link>
+                <Link href="/engine" className="btn btn-ghost">Engine catalogue</Link>
               </div>
             </div>
           </section>
@@ -440,7 +356,7 @@ export default function EngineInfoPage() {
 function Spec({ label, value, unit, note, big }: { label: string; value: string; unit?: string; note?: string; big?: boolean }) {
   return (
     <div className="rounded-xl border border-outline-variant/40 p-5">
-      <p className="ei-k">{label}</p>
+      <p className="k">{label}</p>
       <p className={`mt-3 font-mono font-bold tracking-tight text-primary ${big ? "text-3xl" : "text-xl"}`}>
         {value}{unit && <span className="ml-1 text-sm font-medium text-on-surface-variant">{unit}</span>}
       </p>

@@ -10,16 +10,18 @@ import copy
 import importlib
 import json
 import math
+import multiprocessing
 import os
 import time
 import traceback
 from collections import deque
+from concurrent.futures.process import BrokenProcessPool, ProcessPoolExecutor
 from typing import Optional
 
 import httpx
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from physics import UAVEngineTwin, ENGINE_CONFIGS
 
@@ -39,6 +41,8 @@ V4_FAMILY = PHYSICS_VERSION in ("v4", "v5")
 # an hour meter, both clocks). Same function names as db, so nothing below changes.
 db = importlib.import_module({"v2": "db", "v3": "dbv3", "v4": "dbv4", "v5": "dbv4"}[PHYSICS_VERSION])
 import advisory
+import copilot
+import forecast_v5
 import residual
 import safety
 import summary
@@ -296,6 +300,8 @@ state = {
     "task": None,
     "last_telemetry": None,
     "last_ai_result": None,
+    "last_forecast": None,    # newest /forecast result, for the copilot
+    "last_forecast_t": None,  # sim time it was made at; the copilot ignores it once stale
     "ai_step_counter": 0,
     "ai_warmed_up": False,   # True once the AI has returned a real (non-warmup) result
     # v4: after a fault is removed, the last AI result with that fault taken out. Shown
@@ -392,9 +398,16 @@ def final_rul_hours(ai: dict):
     return ai.get("rul_hours_internal")
 
 
-async def refresh_ai_version():
-    """Records which model version the AI service is serving and warns on mismatch."""
-    global AI_VALID_ENGINES
+_ai_version_at = float("-inf")
+
+
+async def refresh_ai_version(max_age_s: float = 0.0):
+    """Records which model version the AI service is serving and warns on mismatch.
+    An answer (or a refusal) younger than max_age_s is used as it is."""
+    global AI_VALID_ENGINES, _ai_version_at
+    if time.monotonic() - _ai_version_at < max_age_s:
+        return
+    _ai_version_at = time.monotonic()
     try:
         resp = await ai_client.get(f"{AI_SERVICE_URL}/health")
         health = resp.json()
@@ -1002,6 +1015,8 @@ async def simulation_loop():
             # Recovery restores the twin from its OWN step; everything downstream sees
             # the measured sensors when the aircraft is on the bus.
             state["last_good_telemetry"] = out
+            if out.get("sample_new"):
+                copilot.record(out)
             out = apply_measured(out)
             state["last_telemetry"] = out
             state["steps"] += 1
@@ -1084,16 +1099,17 @@ async def simulation_loop():
                     and (not fast_forward or time.monotonic() - last_broadcast >= BROADCAST_MIN_INTERVAL_S)):
                 last_broadcast = time.monotonic()
                 try:
-                    payload = client_frame(out)
-                    payload["ai"] = state["last_ai_result"]
-                    payload["residuals"] = state["residuals"]
-                    try:
-                        payload["advisory"] = advisory.build_advisory(state["last_ai_result"], out, state["residuals"])
-                    except Exception as e:
-                        payload["advisory"] = {"severity": "nominal", "headline": "Advisory unavailable",
-                                               "insufficient_data": True, "items": [], "error": str(e)[:200]}
-                    payload["sim_status"] = sim_status()
-                    await broadcast(payload)
+                    if clients:                     # nobody watching: nothing to build
+                        payload = client_frame(out)
+                        payload["ai"] = state["last_ai_result"]
+                        payload["residuals"] = state["residuals"]
+                        try:
+                            payload["advisory"] = advisory.build_advisory(state["last_ai_result"], out, state["residuals"])
+                        except Exception as e:
+                            payload["advisory"] = {"severity": "nominal", "headline": "Advisory unavailable",
+                                                   "insufficient_data": True, "items": [], "error": str(e)[:200]}
+                        payload["sim_status"] = sim_status()
+                        await broadcast(payload)
                 except Exception as e:
                     print(f"[simulation] broadcast failed: {e}")
                 if state["sim_health"] == "recovered" and not state["recovery_times"]:
@@ -1222,6 +1238,8 @@ def client_frame(out: dict) -> dict:
     if V4_FAMILY:
         frame.pop("physics_state", None)
         frame.pop("engine_record", None)
+        frame.pop("ai_context", None)         # model inputs, 45 numbers no panel shows
+        frame.pop("engine_history", None)
         frame["engine"] = engine_summary()
     return frame
 
@@ -1280,6 +1298,8 @@ async def start_sim(req: StartRequest = StartRequest()):
             engine, problem = await choose_engine(req)
             if problem:
                 return {"status": "error", "message": problem}
+        if PHYSICS_VERSION == "v5":
+            forecast_pool()                       # warm by the time a fault asks for a forecast
         state["session_active"] = True
         state["advisories_logged"] = {}
         twin = new_twin(CURRENT_ENGINE_MODEL, engine)
@@ -1301,6 +1321,8 @@ async def start_sim(req: StartRequest = StartRequest()):
         state["recovery_times"] = []
         state["last_error"] = None
         state["last_good_telemetry"] = None
+        state["last_forecast"] = None
+        copilot._buf.clear()
         state["sim_health"] = "idle"
         ai_breaker.reset()
         reset_residuals()
@@ -1469,6 +1491,8 @@ async def reset_sim():
     state["recovery_times"] = []
     state["last_error"] = None
     state["last_good_telemetry"] = None
+    state["last_forecast"] = None
+    copilot._buf.clear()
     state["sim_health"] = "idle"
     ai_breaker.reset()
     reset_residuals()
@@ -1491,7 +1515,7 @@ async def reset_sim():
 async def list_engines():
     """Single source of truth is physics.py's ENGINE_CONFIGS - the frontend never
     hardcodes a duplicate list, it just asks this endpoint."""
-    await refresh_ai_version()      # the engine list is read before any /start has asked
+    await refresh_ai_version(max_age_s=5.0)      # the engine list is read before any /start has asked
     return {
         "engines": list(ENGINE_CONFIGS.keys()),
         "current": CURRENT_ENGINE_MODEL,
@@ -1548,6 +1572,8 @@ async def select_engine(sel: EngineSelect):
     state["recovery_times"] = []
     state["last_error"] = None
     state["last_good_telemetry"] = None
+    state["last_forecast"] = None
+    copilot._buf.clear()
     state["sim_health"] = "idle"
     ai_breaker.reset()
     reset_residuals()
@@ -1637,6 +1663,8 @@ async def resume_sim(req: ResumeRequest):
     state["recovery_times"] = []
     state["last_error"] = None
     state["last_good_telemetry"] = None
+    state["last_forecast"] = None
+    copilot._buf.clear()
     state["sim_health"] = "idle"
     ai_breaker.reset()
     reset_residuals()
@@ -1869,6 +1897,76 @@ async def select_scenario(sel: ScenarioSelect):
             "inputs": engine_inputs()}
 
 
+class ForecastRequest(BaseModel):
+    horizon_s: int = Field(1200, ge=1, le=3600)
+    fuel_l: float = Field(60.0, ge=0, le=500)
+
+
+# The forecast is a second of pure Python. In a thread it fought the 100 Hz loop for the
+# interpreter lock and took four times as long; in its own process neither slows the other.
+_forecast_pool: Optional[ProcessPoolExecutor] = None
+
+
+def forecast_pool() -> ProcessPoolExecutor:
+    global _forecast_pool
+    if _forecast_pool is None:
+        _forecast_pool = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
+        _forecast_pool.submit(forecast_v5.ready)      # start the worker and its imports (1.5 s) now
+    return _forecast_pool
+
+
+async def run_forecast(*args) -> dict:
+    global _forecast_pool
+    try:
+        return await asyncio.get_running_loop().run_in_executor(forecast_pool(), forecast_v5.forecast_from, *args)
+    except BrokenProcessPool:                     # the worker was killed: answer from here, start a new one next time
+        _forecast_pool = None
+        return await asyncio.to_thread(forecast_v5.forecast_from, *args)
+
+
+_forecast_lock = asyncio.Lock()   # ponytail: one forecast at a time, others get 409 rather than queue
+
+
+@app.post("/forecast")
+async def forecast(req: ForecastRequest):
+    """Run a copy of the twin ahead at several throttles (v5); the live twin is not stepped."""
+    if not state["running"]:
+        raise HTTPException(409, "no flight running")
+    if not isinstance(twin, UAVEngineTwinV5):
+        raise HTTPException(409, "forecast needs physics v5")
+    if _forecast_lock.locked():
+        raise HTTPException(409, "forecast already running")
+    async with _forecast_lock:
+        snap = forecast_v5.snapshot(twin)      # on the event loop, so no step lands mid-copy
+        result = await run_forecast(snap, None, req.horizon_s, req.fuel_l)
+        state["last_forecast"] = result
+        state["last_forecast_t"] = (state["last_good_telemetry"] or {}).get("time")
+    return safety.json_safe(result)
+
+
+class CopilotRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=500)
+
+
+@app.post("/copilot")
+async def copilot_ask(req: CopilotRequest):
+    """Short grounded answer about the running engine; always 200, local template when Groq is off or fails."""
+    tele, ai = state["last_good_telemetry"], state["last_ai_result"]
+    spec = getattr(getattr(twin, "eng", None), "spec", None)
+    limits = {k: getattr(spec, k) for k in ("cht_limit_c", "egt_limit_c", "oil_temp_limit_c", "oil_press_min_bar",
+                                  "oil_press_min_low_bar", "oil_press_split_rpm")
+              if hasattr(spec, k)}
+    try:
+        adv = advisory.build_advisory(ai, tele, state["residuals"]) if tele else None
+    except Exception:                 # prose layer: a bad advisory must not turn the answer into a 500
+        adv = None
+    fc, fc_t, now = state["last_forecast"], state["last_forecast_t"], (tele or {}).get("time")
+    if fc is not None and (fc_t is None or now is None or now - fc_t > 60):   # old "land now" must not be quoted
+        fc = None
+    ctx = copilot.build_context(tele, ai, adv, limits, fc)
+    return safety.json_safe(await asyncio.to_thread(copilot.ask, req.question, ctx))
+
+
 @app.post("/inject")
 async def inject(req: InjectRequest):
     """Inject a component or sensor fault into the engine being flown (v4, for Q&A)."""
@@ -1983,6 +2081,8 @@ async def shutdown_event():
                       ai.get("health_percent"), final_rul_hours(ai),
                       safety.json_safe(state["last_telemetry"]), timeout=4.0)
     await ai_client.aclose()
+    if _forecast_pool is not None:
+        _forecast_pool.shutdown(wait=False, cancel_futures=True)
 
 
 @app.websocket("/ws")
@@ -1994,7 +2094,8 @@ async def websocket_endpoint(websocket: WebSocket):
     try:
         if state["last_telemetry"]:
             first = {**client_frame(state["last_telemetry"]), "ai": state["last_ai_result"],
-                     "residuals": state["residuals"], "sim_status": sim_status()}
+                     "residuals": state["residuals"], "sim_status": sim_status(),
+                     "running": state["running"]}       # False: the last flight's readings, not a live one
             queue.put_nowait(json.dumps(safety.json_safe(first), allow_nan=False))
         while True:
             await websocket.receive_text()  # keep connection alive / detect disconnect

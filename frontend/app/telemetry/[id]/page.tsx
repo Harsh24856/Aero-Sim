@@ -1,20 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter, useParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { missionName } from "@/lib/missionPresets";
-import Navbar from "@/components/Navbar";
-import { supabase } from "@/lib/supabase";
-import { ArrowLeft, Play, Gauge, Thermometer, Activity, Fuel } from "lucide-react";
-import { modelVersionOf, rulPercentOf, tboHoursOf } from "@/lib/timeScale";
-import ModelBadge from "@/components/ModelBadge";
-import { formatAirspeed, formatAirspeedSecondary, formatAltitude, formatAltitudeFeet, formatRul, isRulOutOfRange } from "@/lib/units";
-import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceArea,
-} from "recharts";
+import { ArrowRight, Play } from "lucide-react";
+import FlightPage, { ReadingGroups, Stat, type Readings } from "@/components/FlightPage";
+import LineSeries, { SERIES } from "@/components/LineSeries";
 import { API } from "@/lib/api";
-
+import { pct, rulOf } from "@/lib/runs";
+import { supabase } from "@/lib/supabase";
+import { isV4Family, modelVersionOf, tboHoursOf } from "@/lib/timeScale";
+import { formatAirspeed, formatAirspeedSecondary, formatAltitude, formatAltitudeFeet, formatRul, isRulOutOfRange } from "@/lib/units";
 
 type Simulation = {
   id: number;
@@ -29,10 +25,7 @@ type Simulation = {
   model_version: string | null;
   tbo_hours: number | null;
   mission?: string | null;
-  groq_result: {
-    status?: string; headline?: string; summary?: string; risk?: string; model?: string;
-    findings?: string[]; recommendations?: string[];
-  } | null;
+  groq_result: { status?: string; headline?: string; summary?: string; risk?: string } | null;
 };
 
 type LogRow = {
@@ -44,51 +37,64 @@ type LogRow = {
   cht: number | null;
 };
 
+// Airspeed in knots and altitude with feet: the units a ground control station uses. The
+// stored telemetry stays SI.
+function readingsOf(t: Record<string, unknown>, v4: boolean): Readings {
+  const num = (key: string) => (typeof t[key] === "number" ? (t[key] as number) : null);
+  const f = (key: string, digits: number, unit = "") => { const v = num(key); return v == null ? "--" : `${v.toFixed(digits)}${unit}`; };
+  const throttle = num("throttle");
+  return [
+    { title: "Flight", items: [
+      ["Altitude", formatAltitude(num("altitude")), formatAltitudeFeet(num("altitude"))],
+      ["Airspeed", formatAirspeed(num("airspeed")), formatAirspeedSecondary(num("airspeed"))],
+      ["Throttle", throttle == null ? "--" : `${Math.round(throttle * 100)}%`],
+      ["Angle of attack", f("aoa", 1, "°")],
+    ] },
+    { title: "Powerplant", items: [
+      ["Engine", f("engine_rpm", 0, " rpm")], ["Propeller", f("prop_rpm", 0, " rpm")],
+      ["Power", f("power_kw", 1, " kW")], ["Fuel flow", f("fuel_flow", 2, v4 ? " L/h" : " kg/h")],
+    ] },
+    { title: "Thermal and oil", items: [
+      ["EGT", f("egt", 0, " °C")], ["CHT", f("cht", 0, " °C")],
+      ["Oil temperature", f("oil_temp", 1, " °C")], ["Oil pressure", f("oil_pressure", 1, v4 ? " bar" : "")],
+    ] },
+    { title: "Vibration and wear", items: [
+      ["Vibration X", f("vibx", 3, v4 ? " g" : "")], ["Vibration Y", f("viby", 3, v4 ? " g" : "")],
+      ["Vibration Z", f("vibz", 3, v4 ? " g" : "")], ["Wear", f("wear", 4)],
+    ] },
+  ];
+}
+
 export default function TelemetryDetailPage() {
   const router = useRouter();
-  const params = useParams();
-  const id = params.id as string;
+  const { id } = useParams<{ id: string }>();
 
   const [loading, setLoading] = useState(true);
   const [sim, setSim] = useState<Simulation | null>(null);
   const [logs, setLogs] = useState<LogRow[]>([]);
-  const [notFound, setNotFound] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    async function load() {
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) {
-        router.push("/login");
-        return;
-      }
-      // RLS means this returns nothing (not an error) if the id belongs to a
-      // DIFFERENT user - .single() then throws, which we treat as "not found"
-      // rather than leaking whether the id exists at all.
-      const { data, error } = await supabase
-        .from("simulations")
-        .select("id, user_id, engine_model, started_at, ended_at, outcome, final_health_percent, final_rul_hours, final_telemetry, groq_result, model_version, tbo_hours, mission")
-        .eq("id", id)
-        .single();
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { router.push("/login"); return; }
+      // RLS returns nothing for another user's run, so "not yours" and "does not exist"
+      // look the same here.
+      const [{ data }, { data: rows }] = await Promise.all([
+        supabase.from("simulations")
+          .select("id, user_id, engine_model, started_at, ended_at, outcome, final_health_percent, final_rul_hours, final_telemetry, groq_result, model_version, tbo_hours, mission")
+          .eq("id", id).single(),
+        supabase.from("telemetry_logs")
+          .select("time_offset_s, altitude, health_percent, rul_percent_remaining, egt, cht")
+          .eq("simulation_id", id).order("time_offset_s", { ascending: true }),
+      ]);
       if (cancelled) return;
-      if (error || !data) {
-        setNotFound(true);
-        setLoading(false);
-        return;
-      }
       setSim(data);
-
-      const { data: logRows } = await supabase
-        .from("telemetry_logs")
-        .select("time_offset_s, altitude, health_percent, rul_percent_remaining, egt, cht")
-        .eq("simulation_id", id)
-        .order("time_offset_s", { ascending: true });
-      if (!cancelled && logRows) setLogs(logRows);
-      if (!cancelled) setLoading(false);
-    }
-    load();
+      setLogs(rows ?? []);
+      setLoading(false);
+    })();
     return () => { cancelled = true; };
   }, [id, router]);
 
@@ -114,263 +120,113 @@ export default function TelemetryDetailPage() {
         setResuming(false);
         return;
       }
-      // engine= picks the correct themed Simulator variant (see SIMULATOR_BY_ENGINE
-      // in /simulate); resumed=1 tells that page the physics twin was ALREADY
-      // restored server-side by the /resume call above, so it must adopt the twin's
-      // current altitude/throttle/airspeed instead of running its fresh-takeoff
-      // auto-climb - which used to overwrite the restored state within a second or
-      // two of arriving, and was the reason "Continue Simulation" did not continue.
+      // resumed=1: /resume has already restored the physics twin, so the cockpit must adopt
+      // its altitude, throttle and airspeed instead of flying a fresh take-off over them.
       router.push(`/simulate?engine=${result.engine_model}&resumed=1`);
     } catch {
-      setResumeError("Could not reach the backend - is it running?");
+      setResumeError("Could not reach the backend. Check that it is running.");
       setResuming(false);
     }
   };
 
-  // Optional 4th element is a display formatter; fields without one keep the
-  // plain toFixed(decimals) path. Airspeed is shown in knots and altitude gains a
-  // feet readout - the units a real ground control station uses. Conversion is
-  // display-only; the stored telemetry stays SI.
-  type SensorField = [string, string, number, ((v: number) => { value: string; secondary?: string })?];
-  const sensorGroups: { title: string; icon: typeof Gauge; fields: SensorField[] }[] = [
-    { title: "Flight Parameters", icon: Gauge, fields: [
-      ["altitude", "Altitude", 0, (v) => ({ value: formatAltitude(v), secondary: formatAltitudeFeet(v) })],
-      ["throttle", "Throttle", 2],
-      ["airspeed", "Airspeed", 1, (v) => ({ value: formatAirspeed(v), secondary: formatAirspeedSecondary(v) })],
-      ["aoa", "AoA (deg)", 1],
-    ] },
-    { title: "Powerplant", icon: Activity, fields: [["engine_rpm", "Engine RPM", 0], ["prop_rpm", "Prop RPM", 0], ["power_kw", "Power (kW)", 1], ["fuel_flow", "Fuel Flow", 2]] },
-    { title: "Thermal", icon: Thermometer, fields: [["egt", "EGT (C)", 0], ["cht", "CHT (C)", 0], ["oil_pressure", "Oil Pressure", 1], ["oil_temp", "Oil Temp (C)", 1]] },
-    { title: "Vibration & Wear", icon: Fuel, fields: [["vibx", "Vib X", 3], ["viby", "Vib Y", 3], ["vibz", "Vib Z", 3], ["wear", "Wear", 4]] },
-  ];
+  const { chart, aiData, aiGaps } = useMemo(() => {
+    const chart = logs.map((l) => ({
+      t: Math.round(l.time_offset_s),
+      altitude: l.altitude ?? undefined,
+      egt: l.egt ?? undefined,
+      cht: l.cht ?? undefined,
+      health: l.health_percent ?? undefined,
+      rul: l.rul_percent_remaining ?? undefined,
+    }));
+    // The AI answers only once its 128 s window is full, so its chart starts at the first
+    // answer. A later gap (a resume restarts the window) is shaded and labelled.
+    const first = chart.findIndex((d) => d.health !== undefined);
+    const aiData = first < 0 ? [] : chart.slice(first);
+    const aiGaps: { x1: number; x2: number; label: string }[] = [];
+    aiData.forEach((d, i) => {
+      if (d.health !== undefined) return;
+      const prev = aiData[i - 1];
+      const open = aiGaps[aiGaps.length - 1];
+      const next = aiData[i + 1] ?? d;
+      if (prev?.health === undefined && open) open.x2 = next.t;
+      else aiGaps.push({ x1: prev ? prev.t : d.t, x2: next.t, label: "AI refilling after resume" });
+    });
+    return { chart, aiData, aiGaps };
+  }, [logs]);
 
-  const chartData = logs.map((l) => ({
-    t: Math.round(l.time_offset_s),
-    altitude: l.altitude ?? undefined,
-    egt: l.egt ?? undefined,
-    cht: l.cht ?? undefined,
-    health: l.health_percent ?? undefined,
-    rul: l.rul_percent_remaining ?? undefined,
-  }));
-  // The AI answers only once its 128 s window is full, so its chart starts at the
-  // first answer rather than opening on two minutes of nothing. A later gap (a resume
-  // restarts the window) is shaded and labelled instead of left blank.
-  const firstAi = chartData.findIndex((d) => d.health !== undefined);
-  const aiData = firstAi < 0 ? [] : chartData.slice(firstAi);
-  const aiGaps: { x1: number; x2: number }[] = [];
-  aiData.forEach((d, i) => {
-    if (d.health !== undefined) return;
-    const prev = aiData[i - 1];
-    const last = aiGaps[aiGaps.length - 1];
-    if (last && prev && prev.health === undefined) last.x2 = d.t;
-    else aiGaps.push({ x1: prev ? prev.t : d.t, x2: d.t });
-  });
-  aiGaps.forEach((g) => {
-    const next = aiData.find((d) => d.t > g.x2 && d.health !== undefined);
-    if (next) g.x2 = next.t;
-  });
-  const axis = { stroke: "#8a7f6a", fontSize: 11 };
-  const tooltip = {
-    contentStyle: { background: "#0d0e0d", border: "1px solid #352722", borderRadius: 6, fontSize: 12 },
-    labelFormatter: (v: unknown) => `t = ${v}s`,
-  };
+  const analysis = sim?.groq_result?.status === "ok" ? sim.groq_result : null;
 
   return (
-    <>
-      <Navbar />
-      <main className="pt-16 relative min-h-screen">
-        <div className="absolute inset-0 grid-bg pointer-events-none opacity-50 z-0" />
-
-        <div className="relative z-10 max-w-5xl mx-auto px-4 md:px-6 py-12">
-          <Link href="/telemetry" className="inline-flex items-center gap-1.5 text-[13px] text-on-surface-variant hover:text-tertiary transition-colors mb-6">
-            <ArrowLeft size={15} /> Back to history
-          </Link>
-
-          {loading ? (
-            <div className="text-on-surface-variant text-sm py-16 text-center border border-outline-variant/30 rounded-lg">Loading...</div>
-          ) : notFound || !sim ? (
-            <div className="text-on-surface-variant text-sm py-16 text-center border border-outline-variant/30 rounded-lg">
-              Simulation not found (or it belongs to a different account).
-            </div>
-          ) : (
-            <>
-              <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <h1 className="font-headline-display text-[26px] md:text-[32px] font-bold text-primary uppercase tracking-tight">
-                      {sim.engine_model.replace(/_/g, " ")}
-                      <ModelBadge version={modelVersionOf(sim)} />
-                    </h1>
-                    <span className="text-[11px] font-mono text-on-surface-variant/80 border border-outline-variant/30 rounded px-2 py-0.5">
-                      ID #{sim.id}
-                    </span>
-                  </div>
-                  <p className="text-on-surface-variant text-[13px]">
-                    {missionName(sim.mission) && <span className="text-tertiary">{missionName(sim.mission)} &middot; </span>}
-                    {new Date(sim.started_at).toLocaleString()}
-                    {sim.ended_at && ` -> ${new Date(sim.ended_at).toLocaleString()}`}
-                    {" - "}<span className="uppercase">{sim.outcome ?? "in progress"}</span>
-                  </p>
-                </div>
-
-                <div className="flex flex-col items-end gap-1.5">
-                  <button
-                    onClick={handleContinue}
-                    disabled={resuming || !sim.final_telemetry}
-                    className="flex items-center gap-2 rounded bg-tertiary px-5 py-2.5 text-[11px] font-bold uppercase tracking-[0.1em] text-black hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Play size={14} className="fill-current" /> {resuming ? "Resuming..." : "Continue Simulation"}
-                  </button>
-                  {!sim.final_telemetry && (
-                    <span className="text-[11px] text-on-surface-variant/80">No saved state to resume from</span>
-                  )}
-                  {resumeError && <span className="text-[11px] text-red-400">{resumeError}</span>}
-                  <div className="flex gap-3">
-                    <Link href={`/mission/replay/${sim.id}`} className="text-[11px] font-bold uppercase tracking-[0.1em] text-tertiary hover:brightness-125">
-                      Replay
-                    </Link>
-                    <Link href={`/mission/report/${sim.id}`} className="text-[11px] font-bold uppercase tracking-[0.1em] text-on-surface-variant hover:text-primary">
-                      Full report
-                    </Link>
-                  </div>
-                </div>
-              </header>
-
-              <div className="grid grid-cols-2 gap-4 mb-8">
-                <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant mb-1">Final Health</div>
-                  <div className="text-3xl font-bold text-primary">{sim.final_health_percent != null ? `${sim.final_health_percent.toFixed(0)}%` : "--"}</div>
-                </div>
-                <div className="bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant mb-1">Final RUL</div>
-                  <div className="text-3xl font-bold text-primary">
-                    {(() => {
-                      const pct = sim.final_rul_hours != null
-                        ? rulPercentOf(sim.final_rul_hours, modelVersionOf(sim), typeof sim.final_telemetry?.time === "number" ? sim.final_telemetry.time : undefined, tboHoursOf(sim))
-                        : null;
-                      return pct == null ? "--" : `${pct.toFixed(0)}%`;
-                    })()}
-                  </div>
-                  {sim.final_rul_hours != null && (
-                    <div className="text-[11px] uppercase tracking-[0.1em] text-on-surface-variant mt-1">
-                      {formatRul(sim.final_rul_hours, modelVersionOf(sim))}
-                      {isRulOutOfRange(sim.final_rul_hours, modelVersionOf(sim), tboHoursOf(sim)) && (
-                        <span className="text-tertiary"> &middot; extrapolated</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {sim.groq_result?.status === "ok" && (
-                <div className="mb-8 bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
-                    <h2 className="text-sm font-bold text-primary uppercase tracking-[0.1em]">Post-Flight Analysis</h2>
-                    {sim.groq_result.risk && (
-                      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-tertiary">
-                        {sim.groq_result.risk} risk
-                      </span>
-                    )}
-                  </div>
-                  {/* Plain text - third-party model output. */}
-                  <p className="text-[14px] font-bold text-primary leading-snug mb-1.5">{sim.groq_result.headline}</p>
-                  <p className="text-[13px] leading-relaxed text-on-surface-variant">{sim.groq_result.summary}</p>
-                  <Link href={`/mission/report/${sim.id}`} className="mt-3 inline-block text-[11px] font-bold uppercase tracking-[0.1em] text-tertiary hover:brightness-125">
-                    Findings and recommendations &rarr;
-                  </Link>
-                </div>
-              )}
-
-              {chartData.length > 1 && (
-                <div className="mb-4 bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <h2 className="text-sm font-bold text-primary uppercase tracking-[0.1em] mb-4">Flight Profile</h2>
-                  <ResponsiveContainer width="100%" height={220}>
-                    <LineChart data={chartData} margin={{ top: 5, right: 0, left: -10, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#352722" />
-                      <XAxis dataKey="t" type="number" domain={["dataMin", "dataMax"]} {...axis} tickFormatter={(v) => `${v}s`} />
-                      <YAxis yAxisId="alt" {...axis} tickFormatter={(v) => `${v} m`} />
-                      <YAxis yAxisId="temp" orientation="right" {...axis} tickFormatter={(v) => `${v}°`} />
-                      <Tooltip {...tooltip} />
-                      <Legend wrapperStyle={{ fontSize: 11 }} />
-                      <Line yAxisId="alt" type="monotone" dataKey="altitude" name="Altitude (m)" stroke="#8ab4d8" dot={false} strokeWidth={2} />
-                      <Line yAxisId="temp" type="monotone" dataKey="egt" name="EGT (°C)" stroke="#ff6a4d" dot={false} strokeWidth={1.5} />
-                      <Line yAxisId="temp" type="monotone" dataKey="cht" name="CHT (°C)" stroke="#e0a040" dot={false} strokeWidth={1.5} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-
-              {chartData.length > 1 && (
-                <div className="mb-8 bg-surface/80 border border-outline-variant/30 rounded-lg p-5">
-                  <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-                    <h2 className="text-sm font-bold text-primary uppercase tracking-[0.1em]">Engine Health (AI)</h2>
-                    {firstAi > 0 && (
-                      <span className="text-[11px] text-on-surface-variant/80">
-                        from t = {aiData[0].t}s &middot; the AI answers once its 128 s window is full
-                      </span>
-                    )}
-                  </div>
-                  {aiData.length === 0 ? (
-                    <div className="py-10 text-center text-[12px] text-on-surface-variant/80">
-                      This flight ended before the AI&rsquo;s first answer - it needs 128 s of flight to fill its window.
-                    </div>
-                  ) : (
-                    <ResponsiveContainer width="100%" height={240}>
-                      <LineChart data={aiData} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#352722" />
-                        <XAxis dataKey="t" type="number" domain={["dataMin", "dataMax"]} {...axis} tickFormatter={(v) => `${v}s`} />
-                        <YAxis {...axis} domain={[0, 100]} tickFormatter={(v) => `${v}%`} />
-                        <Tooltip {...tooltip} />
-                        <Legend wrapperStyle={{ fontSize: 11 }} />
-                        {aiGaps.map((g) => (
-                          <ReferenceArea key={g.x1} x1={g.x1} x2={g.x2} fill="#352722" fillOpacity={0.5}
-                                         label={{ value: "AI refilling after resume", fill: "#8a7f6a", fontSize: 11 }} />
-                        ))}
-                        <Line type="monotone" dataKey="health" name="Health %" stroke="#7fc87f" dot={aiData.length < 4} strokeWidth={2} />
-                        <Line type="monotone" dataKey="rul" name="RUL %" stroke="#ff9f42" dot={aiData.length < 4} strokeWidth={2} />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  )}
-                </div>
-              )}
-
-              {sim.final_telemetry && (
-                <div className="mb-8">
-                  <h2 className="text-sm font-bold text-primary uppercase tracking-[0.1em] mb-3">Final Sensor State</h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {sensorGroups.map(({ title, icon: Icon, fields }) => (
-                      <div key={title} className="bg-surface/60 border border-outline-variant/30 rounded-lg p-4">
-                        <div className="flex items-center gap-1.5 mb-3 text-[11px] uppercase tracking-[0.1em] text-tertiary/80">
-                          <Icon size={13} /> {title}
-                        </div>
-                        <div className="space-y-2">
-                          {fields.map(([key, label, decimals, format]) => {
-                            const val = sim.final_telemetry?.[key];
-                            const shown = typeof val === "number"
-                              ? (format ? format(val) : { value: val.toFixed(decimals) })
-                              : { value: "--" };
-                            return (
-                              <div key={key} className="flex items-start justify-between gap-2 text-[12px]">
-                                <span className="text-on-surface-variant">{label}</span>
-                                <span className="text-right">
-                                  <span className="text-primary font-mono">{shown.value}</span>
-                                  {shown.secondary && (
-                                    <span className="block text-[11px] text-on-surface-variant/80 font-mono">{shown.secondary}</span>
-                                  )}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+    <FlightPage back={{ href: "/telemetry", label: "Back to history" }} sim={sim} loading={loading}
+      actions={sim && (
+        <div className="flex flex-col gap-2 sm:items-end">
+          <div className="flex flex-wrap gap-3">
+            <Link href={`/mission/replay/${sim.id}`} className="btn btn-ghost">Replay</Link>
+            <button type="button" onClick={handleContinue} disabled={resuming || !sim.final_telemetry} className="btn btn-primary">
+              <Play size={15} aria-hidden className="fill-current" /> {resuming ? "Resuming..." : "Continue flight"}
+            </button>
+          </div>
+          {!sim.final_telemetry && <p className="text-sm text-on-surface-variant">No saved state to continue from.</p>}
+          {resumeError && <p role="alert" className="text-sm text-[#ff9a72]">{resumeError}</p>}
         </div>
-      </main>
-    </>
+      )}>
+      {sim && (
+        <>
+          <section className={`card mt-10 grid gap-8 p-6 md:p-8 ${analysis ? "lg:grid-cols-[auto_1fr] lg:gap-14" : ""}`}>
+            <dl className="flex flex-wrap gap-x-12 gap-y-6 lg:flex-col">
+              <Stat big label="Final health" value={pct(sim.final_health_percent)} />
+              <Stat label="Remaining life" value={pct(rulOf(sim))}>
+                {sim.final_rul_hours != null && (
+                  <>{formatRul(sim.final_rul_hours, modelVersionOf(sim))}{isRulOutOfRange(sim.final_rul_hours, modelVersionOf(sim), tboHoursOf(sim)) && ", extrapolated"}</>
+                )}
+              </Stat>
+            </dl>
+            {analysis && (
+              <div>
+                <h2 className="h3">Post-flight analysis {analysis.risk && <span className="chip ml-2 align-middle">{analysis.risk} risk</span>}</h2>
+                {/* Plain text: third-party model output. */}
+                <p className="mt-4 max-w-[56ch] text-xl leading-snug text-primary">{analysis.headline}</p>
+                <p className="mt-3 max-w-[65ch] leading-relaxed text-on-surface-variant">{analysis.summary}</p>
+              </div>
+            )}
+          </section>
+          <Link href={`/mission/report/${sim.id}`} className="link mt-4 py-2">Full report <ArrowRight size={16} aria-hidden /></Link>
+
+          {chart.length > 1 && (
+            <section className="mt-10">
+              <h2 className="h2">Flight profile</h2>
+              <div className="mt-6 grid gap-5 lg:grid-cols-2">
+                <figure className="card p-5">
+                  <figcaption className="h3 mb-3">Altitude</figcaption>
+                  <LineSeries data={chart} x="t" unit=" m" syncId="flight" lines={[{ key: "altitude", name: "Altitude", color: SERIES.blue }]} />
+                </figure>
+                <figure className="card p-5">
+                  <figcaption className="h3 mb-3">Temperatures</figcaption>
+                  <LineSeries data={chart} x="t" unit="°" syncId="flight"
+                    lines={[{ key: "egt", name: "Exhaust gas (EGT)", color: SERIES.orange }, { key: "cht", name: "Cylinder head (CHT)", color: SERIES.blue }]} />
+                </figure>
+                <figure className="card p-5 lg:col-span-2">
+                  <figcaption>
+                    <span className="h3">Engine health from the AI</span>
+                    <span className="mt-1 block text-sm text-on-surface-variant">The AI answers once it has 128 seconds of flight.</span>
+                  </figcaption>
+                  {aiData.length === 0
+                    ? <p className="py-12 text-center text-on-surface-variant">This flight ended before the AI&rsquo;s first answer.</p>
+                    : <LineSeries className="mt-3 h-64" data={aiData} x="t" unit="%" domain={[0, 100]} gaps={aiGaps} syncId="flight"
+                        lines={[{ key: "health", name: "Health", color: SERIES.blue }, { key: "rul", name: "Remaining life", color: SERIES.orange }]} />}
+                </figure>
+              </div>
+            </section>
+          )}
+
+          {sim.final_telemetry && (
+            <section className="mt-14">
+              <h2 className="h2 mb-6">Final instrument readings</h2>
+              <ReadingGroups groups={readingsOf(sim.final_telemetry, isV4Family(sim.model_version))} />
+            </section>
+          )}
+        </>
+      )}
+    </FlightPage>
   );
 }

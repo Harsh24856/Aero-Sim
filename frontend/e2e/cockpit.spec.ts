@@ -17,16 +17,34 @@ test("live telemetry from the WebSocket reaches the sensor panel", async ({ page
 test("the flight display keeps a usable size on every viewport", async ({ page }, testInfo) => {
   await page.goto("/simulate");
   const display = page.getByTestId("flight-display");
+  await expect(display).toBeVisible();
   const box = await display.boundingBox();
   await testInfo.attach("cockpit", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(220);
   expect(box?.width ?? 0).toBeGreaterThanOrEqual(300);
 });
 
+test("desktop: the panels scroll below the cockpit and leave the flight display full size", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop layout");
+  await page.goto("/simulate");
+  const display = page.getByTestId("flight-display");
+  await expect(display).toBeVisible();
+  for (const label of ["Copilot", "Engine heatmap"]) await expect(page.getByLabel(label, { exact: true })).toBeAttached();
+  expect((await display.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(220);
+  const heatmap = page.getByLabel("Engine heatmap");
+  await heatmap.scrollIntoViewIfNeeded();
+  await expect(heatmap).toBeInViewport({ ratio: 0.9 });
+});
+
 test("no STOP button before a flight; a flight started elsewhere is announced", async ({ page, backend }) => {
   await page.goto("/simulate");
   await backend.wsConnected;
   await expect(page.getByRole("button", { name: "STOP SIMULATION" })).toHaveCount(0);
+  await expect(page.getByText("A flight is already running")).toHaveCount(0);
+
+  // On connect the backend replays the last flight's closing frame: readings, but no live flight.
+  backend.sendFrame({ time: 49, physics_version: "v5", engine_rpm: 4999, running: false });
+  await expect(page.locator("aside").getByText("4999").first()).toBeVisible();
   await expect(page.getByText("A flight is already running")).toHaveCount(0);
 
   backend.sendFrame({ time: 50, physics_version: "v5", engine_rpm: 5100 });

@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, asdict
+from functools import lru_cache
 
 # ---------------------------------------------------------------------------
 # Physical constants
@@ -181,7 +182,7 @@ class Health:
     prop_eff_mod: float = 1.0          # blade erosion / pitch mechanism
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        return dict(vars(self))     # flat floats: asdict's deep copy costs 10x and runs every step
 
 
 # ---------------------------------------------------------------------------
@@ -356,6 +357,7 @@ ENGINE_SPECS_V4: dict[str, EngineSpec] = {
 # ---------------------------------------------------------------------------
 # L1 - ATMOSPHERE
 # ---------------------------------------------------------------------------
+@lru_cache(maxsize=256)      # pure, and every step asks for the same air about 13 times
 def atmosphere(altitude_m: float, isa_dev_c: float = 0.0,
                qnh_offset_pa: float = 0.0, humidity_frac: float = 0.0):
     """Ambient static pressure, temperature and density.

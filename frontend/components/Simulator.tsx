@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import GamePlane from "@/components/GamePlane";
-import GreyPlane from "@/components/GreyPlane";
-import OrangePlane from "@/components/OrangePlane";
-import WhitePlane from "@/components/WhitePlane";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { VT323 } from "next/font/google";
+
+// three.js loads after the cockpit is up; the sky and gauges do not wait for it.
+const GamePlane = dynamic(() => import("@/components/GamePlane"), { ssr: false });
+
+const crt = VT323({ weight: "400", subsets: ["latin"], display: "swap" });
 
 type RidgePoint = [number, number];
 type Building = { x: number; w: number; h: number };
@@ -200,7 +203,8 @@ type Ridge = {
   crest?: { stroke: string; width: number };
 };
 type Scene = {
-  Plane: React.ComponentType;
+  /** Airframe paint; the model's own black when absent. */
+  planeTint?: string;
   sky: string;
   /** A sun disc, drawn behind the hills. */
   sun?: React.CSSProperties;
@@ -214,7 +218,6 @@ type Scene = {
 const SCENES: Record<string, Scene> = {
   // 914: sunset mountains
   Rotax_914_ULF: {
-    Plane: GamePlane,
     sky: "linear-gradient(to bottom, #b23c22 0%, #d9622f 20%, #ea8a41 40%, #f2a955 57%, #f6c877 72%, #f3c584 82%)",
     ridges: {
       far: { shape: [9, 300, 40, 110], top: { color: "#c8b8a8", opacity: 0.5 }, bottom: { color: "#a08878", opacity: 0.35 },
@@ -228,7 +231,7 @@ const SCENES: Record<string, Scene> = {
   },
   // 912: desert dunes - gentler amplitude than mountains, dunes roll, they don't peak sharply
   Rotax_912_ULS: {
-    Plane: OrangePlane,
+    planeTint: "#ff8c1a",
     sky: "linear-gradient(to bottom, #4a90c4 0%, #7bb3d9 25%, #a8cde0 45%, #d9c9a3 65%, #e8d4a8 80%, #ecd9ab 90%)",
     sun: {
       position: "absolute", top: "10%", right: "15%", width: "9%", aspectRatio: "1",
@@ -248,7 +251,7 @@ const SCENES: Record<string, Scene> = {
   },
   // 915: ocean - much flatter than dunes or mountains, more segments for a choppy swell
   Rotax_915_iS: {
-    Plane: GreyPlane,
+    planeTint: "#8a8f96",
     sky: "linear-gradient(to bottom, #2f7fc9 0%, #4a9bd9 30%, #7cbde3 55%, #a8d8ea 72%, #cceaf0 85%, #e0f3f0 93%)",
     sun: {
       position: "absolute", top: "8%", right: "18%", width: "8%", aspectRatio: "1",
@@ -268,7 +271,7 @@ const SCENES: Record<string, Scene> = {
   },
   // 916: night - no hills (an explicit request), a starfield and a moon instead
   Rotax_916_iS: {
-    Plane: WhitePlane,
+    planeTint: "#f2f2f2",
     sky: "linear-gradient(to bottom, #050818 0%, #0a1030 25%, #131c42 48%, #1c2850 68%, #26305a 82%, #2f3a62 92%)",
     moon: {
       position: "absolute", top: "9%", left: "20%", width: "7%", aspectRatio: "1",
@@ -342,7 +345,7 @@ function FlightApproachGame({
   autopilot = false,
 }: SimulatorProps) {
   const scene = SCENES[engine] ?? SCENES[DEFAULT_ENGINE];
-  const { Plane, ridges } = scene;
+  const { ridges } = scene;
   // Ridge data: filled shapes AND open crest paths for highlights
   const farData = useMemo(() => ridges && tiledRidgePathData(11, WORLD_W, ...ridges.far.shape), [ridges]);
   const midData = useMemo(() => ridges && tiledRidgePathData(23, WORLD_W, ...ridges.mid.shape), [ridges]);
@@ -403,12 +406,54 @@ function FlightApproachGame({
   const buildingsRef = useRef<HTMLDivElement | null>(null);
   const dashRef = useRef<HTMLDivElement | null>(null);
   const slabRef = useRef<HTMLDivElement | null>(null);
+  const planeRailRef = useRef<HTMLDivElement | null>(null);
   const planeRef = useRef<HTMLDivElement | null>(null);
   const altValueRef = useRef<HTMLSpanElement | null>(null);
   const tasValueRef = useRef<HTMLSpanElement | null>(null);
   const rcValueRef = useRef<HTMLSpanElement | null>(null);
   const pitchValueRef = useRef<HTMLSpanElement | null>(null);
   const climbBadgeRef = useRef<HTMLDivElement | null>(null);
+
+  /* ── Paint: moves the scenery and writes the head-up numbers ─ */
+  const shown = useRef<Record<string, string>>({});
+  const paint = useCallback(() => {
+    const d = distanceRef.current;
+    const move = (ref: React.RefObject<HTMLDivElement | null>, x: string) => { if (ref.current) ref.current.style.transform = `translate3d(${x},0,0)`; };
+    move(farRef, `${(-((d * 0.012) % 1) * 50).toFixed(3)}%`);
+    move(midRef, `${(-((d * 0.022) % 1) * 50).toFixed(3)}%`);
+    move(nearRef, `${(-((d * 0.04) % 1) * 50).toFixed(3)}%`);
+    move(buildingsRef, `${(-((d * 0.065) % 1) * 50).toFixed(3)}%`);
+    // Road layers are one pattern wider than the road, so they slide without a repaint.
+    move(dashRef, `${(-(d * 1.6) % 100).toFixed(2)}px`);
+    move(slabRef, `${(-(d * 1.6) % 140).toFixed(2)}px`);
+
+    const altCurve = altitudeRef.current / (altitudeRef.current + ALT_CURVE_K);
+    const topPercent = PLANE_TOP_AT_GROUND - altCurve * (PLANE_TOP_AT_GROUND - PLANE_TOP_AT_MAX_ALT);
+    if (planeRailRef.current) planeRailRef.current.style.transform = `translate3d(0,${topPercent.toFixed(3)}%,0)`;
+    if (planeRef.current) planeRef.current.style.transform = `translateY(-100%) rotate(${(-pitchRef.current).toFixed(2)}deg)`;
+
+    const write = (key: string, ref: React.RefObject<HTMLElement | null>, text: string) => {
+      if (shown.current[key] === text || !ref.current) return;
+      shown.current[key] = text;
+      ref.current.textContent = text;
+    };
+    write("alt", altValueRef, formatAlt(altitudeRef.current));
+    write("tas", tasValueRef, formatSpeed(speedRef.current));
+    write("rc", rcValueRef, formatRC(verticalSpeedRef.current / 1000));
+    write("aoa", pitchValueRef, formatPitch(pitchRef.current));
+
+    if (climbBadgeRef.current) {
+      climbBadgeRef.current.style.display = autoClimbRef.current && startedRef.current ? "block" : "none";
+    }
+  }, []);
+
+  const emit = useCallback(() => onTelemetryChange?.({
+    altitude: altitudeRef.current,
+    speed: speedRef.current,
+    pitch: pitchRef.current,
+    verticalSpeed: verticalSpeedRef.current,
+    status: statusRef.current,
+  }), [onTelemetryChange]);
 
   /* ── Restart ───────────────────────────────────────────────── */
   const restart = useCallback(() => {
@@ -421,8 +466,10 @@ function FlightApproachGame({
     lastTimeRef.current = null;
     autoClimbRef.current = !autopilotRef.current; // no takeoff sequence under autopilot
     setStatus("flying");
+    paint();
+    emit();
     if (containerRef.current) containerRef.current.focus();
-  }, []);
+  }, [paint, emit]);
 
   /* ── Keyboard handlers ─────────────────────────────────────── */
   useEffect(() => {
@@ -467,10 +514,17 @@ function FlightApproachGame({
     autoClimbRef.current = false;
   }, [started, autopilot]);
 
-  /* ── Main animation / physics loop ─────────────────────────── */
+  /* ── Main animation / physics loop: runs only while the aircraft moves ── */
   const lastTelemetryEmitRef = useRef(0);
+  const moving = started && !paused && status === "flying";
   useEffect(() => {
+    if (!moving) {
+      paint();
+      emit();
+      return;
+    }
     let raf: number;
+    lastTimeRef.current = null;
     const tick = (now: number) => {
       const last = lastTimeRef.current ?? now;
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -568,49 +622,16 @@ function FlightApproachGame({
         }
       }
 
-      /* ── Visual updates (every frame) ──────────────────────── */
-      const d = distanceRef.current;
-      if (farRef.current) farRef.current.style.transform = `translateX(-${(((d * 0.012) % 1) * 50).toFixed(3)}%)`;
-      if (midRef.current) midRef.current.style.transform = `translateX(-${(((d * 0.022) % 1) * 50).toFixed(3)}%)`;
-      if (nearRef.current) nearRef.current.style.transform = `translateX(-${(((d * 0.04) % 1) * 50).toFixed(3)}%)`;
-      if (buildingsRef.current) buildingsRef.current.style.transform = `translateX(-${(((d * 0.065) % 1) * 50).toFixed(3)}%)`;
-      if (dashRef.current) dashRef.current.style.backgroundPositionX = `${(-(d * 1.6) % 100).toFixed(2)}px`;
-      if (slabRef.current) slabRef.current.style.backgroundPositionX = `${(-(d * 1.6) % 140).toFixed(2)}px`;
-
-      const altCurve = altitudeRef.current / (altitudeRef.current + ALT_CURVE_K);
-      const topPercent = PLANE_TOP_AT_GROUND - altCurve * (PLANE_TOP_AT_GROUND - PLANE_TOP_AT_MAX_ALT);
-      if (planeRef.current) {
-        planeRef.current.style.top = `${topPercent}%`;
-        planeRef.current.style.transform = `translateY(-100%) rotate(${-pitchRef.current}deg)`;
-      }
-
-      if (altValueRef.current) altValueRef.current.textContent = formatAlt(altitudeRef.current);
-      if (tasValueRef.current) tasValueRef.current.textContent = formatSpeed(speedRef.current);
-      if (rcValueRef.current) rcValueRef.current.textContent = formatRC(verticalSpeedRef.current / 1000);
-      if (pitchValueRef.current) pitchValueRef.current.textContent = formatPitch(pitchRef.current);
-
-      // Auto-climb badge visibility
-      if (climbBadgeRef.current) {
-        climbBadgeRef.current.style.display =
-          autoClimbRef.current && startedRef.current ? "block" : "none";
-      }
-
-      if (onTelemetryChange && now - lastTelemetryEmitRef.current > 100) {
+      paint();
+      if (now - lastTelemetryEmitRef.current > 100) {
         lastTelemetryEmitRef.current = now;
-        onTelemetryChange({
-          altitude: altitudeRef.current,
-          speed: speedRef.current,
-          pitch: pitchRef.current,
-          verticalSpeed: verticalSpeedRef.current,
-          status: statusRef.current,
-        });
+        emit();
       }
-
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [onTelemetryChange, onThrottleChange, onAirspeedTargetChange]);
+  }, [moving, paint, emit, onAirspeedTargetChange]);
 
   /* ── Touch / mouse button helpers ──────────────────────────── */
   const heldPress = (key: ControlKey) => ({
@@ -639,9 +660,8 @@ function FlightApproachGame({
 
   /* ── JSX ───────────────────────────────────────────────────── */
   return (
-    <div style={{ width: "100%", height: "100%", fontFamily: "'VT323', monospace", display: "flex", flexDirection: "column", minHeight: 0 }}>
+    <div style={{ width: "100%", height: "100%", fontFamily: crt.style.fontFamily, display: "flex", flexDirection: "column", minHeight: 0 }}>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
         .fg-screen { box-shadow: 0 12px 34px rgba(0,0,0,0.5); }
         .fg-screen:focus-visible { outline: none; box-shadow: 0 0 0 3px #f2a955, 0 12px 34px rgba(0,0,0,0.5); }
         .fg-screen:focus { outline: none; }
@@ -650,7 +670,7 @@ function FlightApproachGame({
         @keyframes fg-climb-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
         .fg-climb-badge { animation: fg-climb-pulse 1.8s ease-in-out infinite; }
         .fg-btn {
-          font-family: 'VT323', monospace;
+          font-family: inherit;
           font-size: 18px;
           letter-spacing: 0.05em;
           background: #23201b;
@@ -663,6 +683,7 @@ function FlightApproachGame({
         }
         .fg-btn:active { background: #3a3226; }
         .fg-btn:focus-visible { outline: 2px solid #f2a955; }
+        @media (prefers-reduced-motion: reduce) { .fg-telemetry, .fg-climb-badge { animation: none; } }
       `}</style>
 
       {/* ── Game canvas ──────────────────────────────────────────── */}
@@ -682,7 +703,7 @@ function FlightApproachGame({
           borderRadius: 6,
           border: "6px solid #1a120f",
           userSelect: "none",
-          willChange: "contents",
+          contain: "layout paint",
         }}
       >
         {/* Sky gradient */}
@@ -750,8 +771,8 @@ function FlightApproachGame({
 
         {/* ── Road / runway ──────────────────────────────────────── */}
         <div style={{ position: "absolute", left: 0, top: "79.5%", width: "100%", height: "12.5%", background: "linear-gradient(to bottom, #4c4f51, #2a2c2d)", borderTop: "3px solid #dcd6c6", borderBottom: "3px solid #dcd6c6", overflow: "hidden" }}>
-          <div ref={slabRef} style={{ position: "absolute", inset: 0, backgroundImage: "repeating-linear-gradient(to right, rgba(255,255,255,0.07) 0 2px, transparent 2px 140px)", willChange: "background-position" }} />
-          <div ref={dashRef} style={{ position: "absolute", left: 0, right: 0, top: "44%", height: "10%", backgroundImage: "repeating-linear-gradient(to right, #ece5d3 0 46px, transparent 46px 100px)", willChange: "background-position" }} />
+          <div ref={slabRef} style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: -140, backgroundImage: "repeating-linear-gradient(to right, rgba(255,255,255,0.07) 0 2px, transparent 2px 140px)", willChange: "transform" }} />
+          <div ref={dashRef} style={{ position: "absolute", left: 0, right: -100, top: "44%", height: "10%", backgroundImage: "repeating-linear-gradient(to right, #ece5d3 0 46px, transparent 46px 100px)", willChange: "transform" }} />
         </div>
 
         {/* ── Pitch / AoA strip ──────────────────────────────────── */}
@@ -764,6 +785,7 @@ function FlightApproachGame({
         {/* ── UAV: real 3D model (the scene's Plane), not an SVG silhouette.
             The plane components are non-interactive: THIS wrapper sets the
             orientation from pitch (rotate) to show the flight attitude. */}
+        <div ref={planeRailRef} style={{ position: "absolute", inset: 0, zIndex: 5, pointerEvents: "none", willChange: "transform", transform: `translate3d(0,${initTopPercent}%,0)` }}>
         <div
           ref={planeRef}
           style={{
@@ -771,11 +793,9 @@ function FlightApproachGame({
             left: "2%",
             width: "22%",
             aspectRatio: "21 / 8",
-            top: `${initTopPercent}%`,
+            top: 0,
             transform: "translateY(-100%) rotate(0deg)",
             transformOrigin: "58% 68%",
-            zIndex: 5,
-            pointerEvents: "none",
             filter: status === "crashed" ? "drop-shadow(0 0 8px rgba(255,70,40,0.85))" : "none",
           }}
         >
@@ -785,8 +805,9 @@ function FlightApproachGame({
               view down -Z, which was showing the nose instead of the wing
               profile - also confirmed via screenshot. */}
           <div style={{ width: "100%", height: "100%" }}>
-            <Plane />
+            <GamePlane tintColor={scene.planeTint} />
           </div>
+        </div>
         </div>
 
         {/* ── HUD telemetry overlays ─────────────────────────────── */}
@@ -823,7 +844,7 @@ function FlightApproachGame({
           style={{
             display: "none",
             position: "absolute",
-            bottom: "12%",
+            bottom: "24%",
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 21,
@@ -841,7 +862,7 @@ function FlightApproachGame({
         </div>
 
         {/* CRT scanlines */}
-        <div style={{ position: "absolute", inset: 0, zIndex: 20, pointerEvents: "none", background: "repeating-linear-gradient(to bottom, rgba(0,0,0,0.12) 0px, rgba(0,0,0,0.12) 1px, transparent 2px, transparent 4px)", mixBlendMode: "multiply" }} />
+        <div style={{ position: "absolute", inset: 0, zIndex: 20, pointerEvents: "none", background: "repeating-linear-gradient(to bottom, rgba(0,0,0,0.12) 0px, rgba(0,0,0,0.12) 1px, transparent 2px, transparent 4px)" }} />
         {/* Vignette */}
         <div style={{ position: "absolute", inset: 0, zIndex: 20, pointerEvents: "none", boxShadow: "inset 0 0 90px rgba(0,0,0,0.55)" }} />
 
@@ -879,7 +900,7 @@ function FlightApproachGame({
       </div>
 
       {/* ── Control buttons ──────────────────────────────────────── */}
-      <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, color: "#8a7f6a", fontSize: 13, flexShrink: 0 }}>
+      <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, color: "#a89c86", fontSize: 16, flexShrink: 0 }}>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button className="fg-btn" {...heldPress("down")}>▼ ALT</button>
           <button className="fg-btn" {...heldPress("up")}>▲ ALT</button>
@@ -897,4 +918,4 @@ function FlightApproachGame({
   );
 }
 
-export default FlightApproachGame;
+export default memo(FlightApproachGame);

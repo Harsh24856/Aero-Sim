@@ -47,7 +47,7 @@ export default function TwinResidualChart({
 
   const h = hist.current;
   if (h.length < 2) {
-    return <div className="text-[8px] text-[#aa8f7f] md:text-[9px]">Collecting the twin comparison...</div>;
+    return <div className="text-[12px] text-[#aa8f7f]">Collecting the twin comparison...</div>;
   }
   const W = 200, H = 26;
   return (
@@ -70,7 +70,7 @@ export default function TwinResidualChart({
         return (
           <div key={key} className={muted ? "opacity-40" : ""}
                title={muted ? "The AI flags this sensor itself as faulty - its gap from the twin is not an engine signal" : undefined}>
-            <div className="flex items-baseline justify-between text-[7px] uppercase tracking-[0.1em] text-[#bca18e] md:text-[8px]">
+            <div className="flex items-baseline justify-between text-[11px] uppercase tracking-[0.1em] text-[#bca18e]">
               <span>{label}</span>
               <span className="font-mono normal-case text-[#e0c2ae]">
                 {last.m[key].toFixed(digits)} vs twin {last.w[key].toFixed(digits)} {unit}
@@ -88,7 +88,7 @@ export default function TwinResidualChart({
           </div>
         );
       })}
-      <div className="flex gap-3 text-[7px] text-[#aa8f7f] md:text-[8px]">
+      <div className="flex gap-3 text-[11px] text-[#aa8f7f]">
         <span><span className="text-[#ff8050]">&#9472;</span> sensor</span>
         <span><span className="text-[#8a7f6a]">&#9476;</span> healthy twin</span>
         <span>last {h.length} s</span>

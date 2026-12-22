@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import Backdrop from "@/components/Backdrop";
 import { supabase } from "@/lib/supabase";
-import { Lock } from "lucide-react";
 
 /**
  * Where Supabase's password-reset email lands (login page, "Forgot password?"). The
@@ -38,38 +38,27 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <>
-      {/* same frame as /login: the app background, the brand mark home, the report type */}
-      <main className="relative flex min-h-screen items-center justify-center px-4">
-        <Link href="/home" className="absolute left-5 top-5 opacity-80 transition-opacity hover:opacity-100" aria-label="AERO-SIM home">
-          <Image src="/aero-sim-logo-bar.svg" alt="AERO-SIM" width={120} height={28} priority />
-        </Link>
-        <div className="w-full max-w-[400px] rounded-lg border border-outline-variant/50 bg-surface/80 p-7 shadow-[2px_2px_0px_#000000] backdrop-blur-md">
-          <p className="font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-tertiary">Account // reset</p>
-          <h1 className="mt-2 font-headline-display text-2xl font-bold uppercase tracking-tight text-primary">Choose a new password</h1>
-          {!ready ? (
-            <p className="mt-3 text-[13px] text-on-surface-variant">
-              Open this page from the link in your reset email. If it has expired,{" "}
-              <Link href="/login" className="text-tertiary hover:underline">request a new one</Link>.
-            </p>
-          ) : (
-            <form onSubmit={submit} className="mt-5 space-y-4">
-              <label htmlFor="new-password" className="block font-mono text-[11px] uppercase tracking-[0.14em] text-on-surface-variant">New password</label>
-              <div className="relative !mt-1.5">
-                <input id="new-password" type="password" required minLength={6} autoComplete="new-password" value={password}
-                  onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 characters"
-                  className="w-full rounded border border-outline-variant/50 bg-black/45 py-2.5 pl-10 pr-3 text-sm text-primary outline-none focus:border-tertiary/70" />
-                <Lock size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant/80" />
-              </div>
-              {error && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12px] text-red-300">{error}</div>}
-              <button type="submit" disabled={loading}
-                className="w-full rounded bg-gradient-to-r from-[#ffb347] via-[#FF9100] to-[#ff611b] py-3 font-mono text-[12px] font-bold uppercase tracking-wider text-black transition-transform hover:-translate-y-0.5 disabled:opacity-60">
-                {loading ? "Saving..." : "Save password"}
-              </button>
-            </form>
-          )}
-        </div>
-      </main>
-    </>
+    <main id="main" className="relative flex min-h-[100dvh] items-center justify-center px-4">
+      <Backdrop kind="silk" className="![mask-image:none] opacity-55" />
+      <Link href="/home" className="absolute left-5 top-5 opacity-80 transition-opacity hover:opacity-100" aria-label="AERO-SIM home">
+        <Image src="/aero-sim-logo-bar.svg" alt="AERO-SIM" width={120} height={28} priority />
+      </Link>
+      <div className="card enter relative w-full max-w-[420px] !bg-surface p-7">
+        <h1 className="font-headline-display text-3xl font-semibold tracking-tight text-primary">Choose a new password</h1>
+        {!ready ? (
+          <p className="mt-3 leading-relaxed text-on-surface-variant">
+            Open this page from the link in your reset email. If the link has expired, <Link href="/login" className="link">request a new one</Link>.
+          </p>
+        ) : (
+          <form onSubmit={submit} className="mt-6">
+            <label htmlFor="new-password" className="mb-2 block text-sm font-medium text-primary">New password</label>
+            <input id="new-password" type="password" required minLength={6} autoComplete="new-password" value={password}
+              onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 characters" className="field" />
+            {error && <p role="alert" className="mt-2 text-sm text-[#ff9a72]">{error}</p>}
+            <button type="submit" disabled={loading} className="btn btn-primary mt-5 w-full">{loading ? "Saving..." : "Save password"}</button>
+          </form>
+        )}
+      </div>
+    </main>
   );
 }

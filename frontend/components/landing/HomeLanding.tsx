@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
-import Lenis from "lenis";
-import "lenis/dist/lenis.css";
+import { startLenis } from "@/lib/scroll";
 import Navbar from "@/components/Navbar";
 import type { World } from "./world";
 import "./landing.css";
@@ -88,9 +87,10 @@ export default function HomeLanding() {
        Wheel input is eased into one continuous glide, so the DOM and the
        camera move on the same curve. Touch keeps native scrolling; reduced
        motion gets no smoothing at all. Held still until the preloader lifts. */
-    const lenis = REDUCE || COARSE ? null : new Lenis({ autoRaf: true, lerp: 0.085, wheelMultiplier: 0.9 });
+    const scroller = REDUCE || COARSE ? null : startLenis({ lerp: 0.085, wheelMultiplier: 0.9 });
+    const lenis = scroller?.lenis;
     lenis?.stop();
-    cleanups.push(() => lenis?.destroy());
+    cleanups.push(() => scroller?.stop());
     const glide = (top: number) => lenis ? lenis.scrollTo(top, { duration: 1.4 }) : scrollTo({ top, behavior: REDUCE ? "auto" : "smooth" });
 
     /* ---------------------------------------------- scroll ↔ chapters */
@@ -294,7 +294,7 @@ export default function HomeLanding() {
 
       <div className="lp-page" id="top">
         {/* ============================================ hero */}
-        <section className="lp-hero" data-cam="0">
+        <section id="main" className="lp-hero" data-cam="0">
           <div className="lp-hero-top">
             <div className="lp-eyebrow" data-rv="fade"><span className="lp-dot" /> Chapter 00 — Pre-flight</div>
             <h1 className="lp-display lp-h-hero">
