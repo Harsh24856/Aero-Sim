@@ -26,6 +26,11 @@ def _range_km(fuel_l: float, fuel_flow_lph: float, speed_ms: float):
     return fuel_l / fuel_flow_lph * speed_ms * 3.6
 
 
+def ready() -> bool:
+    """Imported in main.py's forecast worker, which starts by calling this."""
+    return True
+
+
 @dataclasses.dataclass
 class Snapshot:
     """One frozen instant of the live twin; take it on the thread that steps the twin."""

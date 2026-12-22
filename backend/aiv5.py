@@ -131,8 +131,8 @@ for name, key in ENGINE_REGISTRY.items():
     print(f"  {name}: {'own models' if own else 'PLACEHOLDER (914 models)'}, TBO {loaded_engines[name]['tbo_hours']:.0f} h")
 
 # First call builds each network's graph; pay it at start-up, not on the first sample.
-_z = loaded_engines["Rotax_914_ULF"]["dep"]
-_z.predict_window(np.zeros((F.WINDOW, F.N_FEATURES), np.float32), np.zeros(len(CTX_COLS), np.float32), 0.0)
+for _dep in {id(e["dep"]): e["dep"] for e in loaded_engines.values()}.values():
+    _dep.predict_window(np.zeros((F.WINDOW, F.N_FEATURES), np.float32), np.zeros(len(CTX_COLS), np.float32), 0.0)
 print("Models warmed.")
 
 
