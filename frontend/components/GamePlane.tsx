@@ -1,10 +1,12 @@
 "use client";
 
-import { Suspense, useMemo } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
 import { useGLTF, ContactShadows, Bounds, Center } from "@react-three/drei";
 import SafeEnvironment from "@/components/SafeEnvironment";
+import { mergeByMaterial } from "@/lib/mergeByMaterial";
+import { hasWebGL } from "@/lib/webgl";
 
 const MODEL_PATH = "/models/blackout-fighter.glb";
 
@@ -16,43 +18,13 @@ const BODY_MATERIAL_NAMES = new Set(["paint_black", "gloss_black"]);
 
 function PlaneMesh({ tintColor }: { tintColor?: string }) {
   const { scene } = useGLTF(MODEL_PATH);
-  const model = useMemo(() => {
-    const cloned = scene.clone(true);
-    if (tintColor) {
-      const color = new THREE.Color(tintColor);
-      const tintMaterial = (mat: THREE.Material) => {
-        if (!BODY_MATERIAL_NAMES.has(mat.name)) return mat;
-        const tinted = mat.clone();
-        if (tinted instanceof THREE.MeshStandardMaterial || tinted instanceof THREE.MeshPhysicalMaterial) {
-          tinted.color.set(color);
-        }
-        return tinted;
-      };
-      cloned.traverse((child) => {
-        if (!(child instanceof THREE.Mesh)) return;
-        // Preserve whether the original was a single material or an array -
-        // forcing everything to an array (even single-material meshes that never
-        // had one) is a real correctness bug, not just a style choice: Three.js
-        // treats the two cases differently internally.
-        if (Array.isArray(child.material)) {
-          child.material = child.material.map(tintMaterial);
-        } else {
-          child.material = tintMaterial(child.material);
-        }
-      });
-    }
-    return cloned;
-  }, [scene, tintColor]);
+  const model = useMemo(() => mergeByMaterial(scene, (mat) => {
+    if (!tintColor || !BODY_MATERIAL_NAMES.has(mat.name)) return mat;
+    const tinted = mat.clone();
+    if (tinted instanceof THREE.MeshStandardMaterial) tinted.color.set(tintColor);
+    return tinted;
+  }), [scene, tintColor]);
   return <primitive object={model} />;
-}
-
-function LoadingFallback() {
-  return (
-    <mesh>
-      <boxGeometry args={[0.4, 0.4, 0.4]} />
-      <meshStandardMaterial color="#FF9100" wireframe />
-    </mesh>
-  );
 }
 
 export type GamePlaneProps = {
@@ -67,13 +39,17 @@ export type GamePlaneProps = {
 // broken) and always uses the confirmed side-profile camera angle. The home
 // page hero loads the same model itself (landing/world.ts).
 export default function GamePlane({ tintColor }: GamePlaneProps) {
+  // Without WebGL the flight display still flies, only the aircraft is not drawn.
+  const [ok] = useState(hasWebGL);
+  if (!ok) return null;
   return (
     <div style={{ width: "100%", height: "100%" }}>
-      <Canvas camera={{ fov: 40, position: [-5, 0.4, 0] }} dpr={[1, 2]}>
+      {/* The plane itself never moves: CSS tilts and shifts this canvas, so one drawn frame is enough. */}
+      <Canvas frameloop="demand" camera={{ fov: 40, position: [-5, 0.4, 0] }} dpr={[1, 1.75]}>
         <ambientLight intensity={0.4} />
         <directionalLight position={[5, 8, 5]} intensity={1.2} castShadow />
         <directionalLight position={[-5, 2, -5]} intensity={0.3} color="#FF9100" />
-        <Suspense fallback={<LoadingFallback />}>
+        <Suspense fallback={null}>
           <Bounds fit clip margin={0.9}>
             <Center>
               <PlaneMesh tintColor={tintColor} />
@@ -87,4 +63,3 @@ export default function GamePlane({ tintColor }: GamePlaneProps) {
   );
 }
 
-useGLTF.preload(MODEL_PATH);

@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 
-export interface SlidingBarProps {
+export type SliderProps = {
   label: string;
   value: number;
   onChange: (value: number) => void;
@@ -8,126 +8,105 @@ export interface SlidingBarProps {
   max?: number;
   step?: number;
   format?: (v: number) => string;
-  minLabel?: string;
-  maxLabel?: string;
-  segments?: number;
-  smoothing?: number; // 0–1, higher = snappier
   disabled?: boolean;
-  style?: React.CSSProperties;
-}
+};
 
-const MONO = "'IBM Plex Mono', ui-monospace, Menlo, monospace";
-const SANS = "Archivo, system-ui, sans-serif";
+const SEGMENTS = 36;
+const GAP = 3;
+const SEG = `calc((100% - ${(SEGMENTS - 1) * GAP}px) / ${SEGMENTS})`;
+const CELLS = `repeating-linear-gradient(to right, #000 0 ${SEG}, transparent 0 calc(${SEG} + ${GAP}px))`;
+const HEAT = "linear-gradient(90deg, #ff971e, #ff5b1c 50%, #ed3919)";
+// The bar glides to its value in CSS, so a move costs one React render, not one per frame.
+const GLIDE = "160ms cubic-bezier(0.22, 1, 0.36, 1)";
 
-function useSmoothed(target: number, k: number) {
-  const [v, setV] = useState(target);
-  const cur = useRef(target);
-  useEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const diff = target - cur.current;
-      if (Math.abs(diff) < 0.01) cur.current = target;
-      else { cur.current += diff * k; raf = requestAnimationFrame(tick); }
-      setV(cur.current);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, k]);
-  return v;
-}
-
-function mix(a: string, b: string, t: number) {
-  const h = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16));
-  const A = h(a), B = h(b);
-  return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",")})`;
-}
-
-const segColor = (t: number) =>
-  t < 0.5 ? mix("#ff971e", "#ff5b1c", t / 0.5) : mix("#ff5b1c", "#ed3919", (t - 0.5) / 0.5);
-
-export function SlidingBar({
-  label, value, onChange, min = 0, max = 100, step = 1,
-  format = (v) => String(Math.round(v)), minLabel, maxLabel,
-  segments = 36, smoothing = 0.2, disabled, style,
-}: SlidingBarProps) {
-  const shown = useSmoothed(value, smoothing);
-  const p = (shown - min) / (max - min || 1);
+/** Pointer, keyboard and ARIA behaviour shared by both looks below. */
+function useSlider({ label, value, onChange, min = 0, max = 100, step = 1, format = (v) => String(Math.round(v)), disabled }: SliderProps) {
   const rect = useRef<DOMRect | null>(null);
-
-  const commit = useCallback((raw: number) => {
+  const [active, setActive] = useState(false);
+  const commit = (raw: number) => {
     const v = Math.min(max, Math.max(min, Math.round((raw - min) / step) * step + min));
     if (v !== value) onChange(v);
-  }, [min, max, step, value, onChange]);
-
+  };
   const fromX = (x: number) => {
     const r = rect.current;
     if (r) commit(min + ((x - r.left) / r.width) * (max - min));
   };
+  const end = () => { rect.current = null; setActive(false); };
+  return {
+    active,
+    fraction: Math.min(1, Math.max(0, (value - min) / (max - min || 1))),
+    text: format(value),
+    ends: [format(min), format(max)],
+    bind: {
+      role: "slider",
+      tabIndex: disabled ? -1 : 0,
+      "aria-label": label,
+      "aria-valuemin": min,
+      "aria-valuemax": max,
+      "aria-valuenow": value,
+      "aria-valuetext": format(value),
+      "aria-disabled": disabled,
+      onPointerDown: disabled ? undefined : (e: React.PointerEvent<HTMLDivElement>) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        rect.current = e.currentTarget.getBoundingClientRect();
+        setActive(true);
+        fromX(e.clientX);
+      },
+      onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => fromX(e.clientX),
+      onPointerUp: end,
+      onPointerCancel: end,
+      onKeyDown: disabled ? undefined : (e: React.KeyboardEvent<HTMLDivElement>) => {
+        const s = e.shiftKey ? step * 10 : step;
+        const next = ({ ArrowRight: value + s, ArrowUp: value + s, ArrowLeft: value - s, ArrowDown: value - s, Home: min, End: max } as Record<string, number>)[e.key];
+        if (next !== undefined) { e.preventDefault(); commit(next); }
+      },
+    },
+  };
+}
 
-  const colors = React.useMemo(
-    () => Array.from({ length: segments }, (_, i) => segColor(i / (segments - 1))),
-    [segments]
-  );
+const track: CSSProperties = { touchAction: "none" };
 
+/** The segmented bar: throttle and speed target. */
+export function SlidingBar(props: SliderProps) {
+  const { bind, fraction, text, ends } = useSlider(props);
+  const cells: CSSProperties = { maskImage: CELLS, WebkitMaskImage: CELLS };
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14, ...style }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <span style={{ font: `600 14px ${SANS}`, letterSpacing: ".16em", color: "#e8dcd0", textTransform: "uppercase" }}>{label}</span>
-        <span style={{ font: `600 20px ${MONO}`, color: "#ff8050", fontVariantNumeric: "tabular-nums" }}>{format(value)}</span>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-[0.1em] text-[#e8dcd0]">{props.label}</span>
+        <span className="font-mono text-lg font-semibold tabular-nums text-[#ff8050]">{text}</span>
       </div>
-
-      <div
-        role="slider"
-        tabIndex={disabled ? -1 : 0}
-        aria-label={label}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        aria-valuenow={value}
-        aria-valuetext={format(value)}
-        aria-disabled={disabled}
-        onPointerDown={disabled ? undefined : (e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          rect.current = e.currentTarget.getBoundingClientRect();
-          fromX(e.clientX);
-        }}
-        onPointerMove={(e) => { if (rect.current) fromX(e.clientX); }}
-        onPointerUp={() => { rect.current = null; }}
-        onPointerCancel={() => { rect.current = null; }}
-        onKeyDown={disabled ? undefined : (e) => {
-          const s = e.shiftKey ? step * 10 : step;
-          const next = ({ ArrowRight: value + s, ArrowUp: value + s, ArrowLeft: value - s, ArrowDown: value - s, Home: min, End: max } as Record<string, number>)[e.key];
-          if (next !== undefined) { e.preventDefault(); commit(next); }
-        }}
-        style={{
-          display: "flex", gap: 3, height: 28, padding: 4, borderRadius: 6,
-          background: "#140e0b", boxShadow: "inset 0 0 0 1px #3a2a20",
-          cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.5 : 1,
-          touchAction: "none", outline: "none",
-        }}
-      >
-        {colors.map((c, i) => (
-          <div key={i} style={{ flex: 1, position: "relative", borderRadius: 2, background: "#261b15", overflow: "hidden" }}>
-            <div style={{ position: "absolute", inset: 0, background: c, opacity: Math.min(1, Math.max(0, p * segments - i)), boxShadow: `0 0 8px ${c}` }} />
-          </div>
-        ))}
+      <div {...bind} style={track}
+        className={`h-8 rounded-md bg-[#140e0b] p-1 shadow-[inset_0_0_0_1px_#3a2a20] ${props.disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>
+        <div className="relative h-full">
+          <div className="absolute inset-0 bg-[#261b15]" style={cells} />
+          <div className="absolute inset-0"
+            style={{ ...cells, background: HEAT, clipPath: `inset(0 ${(100 * (1 - fraction)).toFixed(2)}% 0 0)`, transition: `clip-path ${GLIDE}` }} />
+        </div>
       </div>
-
-      <div style={{ display: "flex", justifyContent: "space-between", font: `400 12px ${MONO}`, color: "#8a7a6c" }}>
-        <span>{minLabel ?? format(min)}</span>
-        <span>{maxLabel ?? format(max)}</span>
-      </div>
+      <div className="flex justify-between font-mono text-xs text-[#a08e7f]"><span>{ends[0]}</span><span>{ends[1]}</span></div>
     </div>
   );
 }
 
-export default SlidingBar;
-
-/* Usage
-const [throttle, setThrottle] = useState(37);
-const [speed, setSpeed] = useState(112);
-
-<SlidingBar label="Throttle" value={throttle} onChange={setThrottle} format={(v) => `${Math.round(v)}%`} />
-<SlidingBar label="Speed Target" min={68} max={135} value={speed} onChange={setSpeed} format={(v) => `${Math.round(v)} KT`} />
-
-Fonts: load Archivo + IBM Plex Mono from Google Fonts, or change SANS / MONO above.
-*/
+/** The small bar with a thumb: the engine inputs. */
+export function InputBar(props: SliderProps) {
+  const { bind, active, fraction, text } = useSlider(props);
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-[#e8dcd0]">{props.label}</span>
+        <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#ff8050]">{text}</span>
+      </div>
+      <div {...bind} style={track} className={`relative h-7 rounded ${props.disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>
+        <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-[#1f1611] shadow-[0_0_0_1px_#3a2a20]">
+          <div className="h-full origin-left" style={{ background: HEAT, transform: `scaleX(${fraction})`, transition: `transform ${GLIDE}` }} />
+        </div>
+        <div className="absolute inset-0" style={{ transform: `translateX(${fraction * 100}%)`, transition: `transform ${GLIDE}` }}>
+          <div className={`absolute left-0 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff7a3c] transition-transform duration-200 ${active ? "scale-125" : ""}`}
+            style={{ boxShadow: "0 0 0 3px rgba(255,97,27,0.2)" }} />
+        </div>
+      </div>
+    </div>
+  );
+}

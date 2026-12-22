@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useGLTF, OrbitControls, Bounds, Center } from "@react-three/drei";
 import SafeEnvironment from "@/components/SafeEnvironment";
+import { hasWebGL } from "@/lib/webgl";
 import * as THREE from "three";
 import { faultGroups, groupOfChain, marginHeat, type PartGroup } from "@/lib/heatmap";
 
@@ -28,7 +29,7 @@ function Model({ engine, margins, faultsPresent }: { engine: string; margins?: M
   faultsRef.current = faults;
 
   // useGLTF caches the parsed scene and clone() shares materials with it, so clone both
-  // before tinting (same reason as EngineViewer912). Done once per scene, never per frame.
+  // before tinting. Done once per scene, never per frame.
   const { root, parts } = useMemo(() => {
     const root = scene.clone(true);
     const parts: Part[] = [];
@@ -74,20 +75,11 @@ function Model({ engine, margins, faultsPresent }: { engine: string; margins?: M
   return <primitive object={root} />;
 }
 
-// r3f creates its renderer asynchronously, so a missing WebGL context is an uncaught rejection no
-// error boundary sees. Probe once before mounting the Canvas (this module is client-only).
-function hasWebGL() {
-  const c = document.createElement("canvas");
-  const gl = c.getContext("webgl2") || c.getContext("webgl");
-  gl?.getExtension("WEBGL_lose_context")?.loseContext(); // do not leave a live context behind
-  return !!gl;
-}
-
 export default function EngineHeatmapCanvas(props: { engine: string; margins?: Margins; faultsPresent?: string[] }) {
   const [ok] = useState(hasWebGL);
-  if (!ok) return <div className="flex h-full items-center justify-center text-xs opacity-70">3D view unavailable</div>;
+  if (!ok) return <div className="flex h-full items-center justify-center text-[13px] text-[#aa8f7f]">3D view unavailable</div>;
   return (
-    <Canvas frameloop={faultGroups(props.faultsPresent).size ? "always" : "demand"} camera={{ fov: 40, position: [3.2, 2.2, 4.2] }} dpr={[1, 2]} className="block h-full w-full">
+    <Canvas frameloop={faultGroups(props.faultsPresent).size ? "always" : "demand"} camera={{ fov: 40, position: [3.2, 2.2, 4.2] }} dpr={[1, 1.75]} className="block h-full w-full">
       <ambientLight intensity={0.4} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
       <Suspense fallback={null}>

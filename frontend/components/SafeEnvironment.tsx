@@ -6,10 +6,11 @@ import { Environment } from "@react-three/drei";
 // drei's <Environment preset> downloads its HDR from a CDN (raw.githack.com), so the 3D
 // views lost their lighting - and before the boundary below, the whole page - whenever
 // that host was unreachable (an offline demo, a blocked network). The preset files are
-// served from public/hdri instead: the same file drei's preset uses
-// (pmndrs/drei-assets@456060a, sha256 7afe4c2f...a95696), so the lighting is unchanged.
+// served from public/hdri instead: the file drei's preset uses (pmndrs/drei-assets@456060a,
+// sha256 7afe4c2f...a95696) at half size. three filters it into a 256 px cube either way,
+// so the lighting looks the same for a fifth of the download.
 const PRESET_FILES = {
-  city: "/hdri/potsdamer_platz_1k.hdr",
+  city: "/hdri/potsdamer_platz_512.hdr",
 } as const;
 
 type Props = Omit<ComponentProps<typeof Environment>, "preset" | "files"> & {

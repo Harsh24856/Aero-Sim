@@ -8,6 +8,7 @@
    ===================================================================== */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -433,7 +434,7 @@ export async function createWorld(o: WorldOptions): Promise<World> {
 
   /* ------------------------------------------------ 5 · the airframe */
   onStep(0.48, "Fueling the airframe");
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);   // the GLBs are meshopt-compressed
   const planeRig = new THREE.Group();
   const planeBody = new THREE.Group();
   planeRig.add(planeBody);

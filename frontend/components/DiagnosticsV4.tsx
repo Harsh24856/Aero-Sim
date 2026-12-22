@@ -36,7 +36,7 @@ type AiV4 = AiResultV4Fields & {
 };
 
 const card = "border border-[#352722] bg-[#0d0e0d] p-2";
-const head = "text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]";
+const head = "text-[11px] uppercase tracking-[0.11em] text-[#bca18e]";
 const pct = (v: number | null | undefined) => (v == null ? "--" : `${Math.round(v * 100)}%`);
 
 function Bar({ value, tone }: { value: number; tone: string }) {
@@ -71,21 +71,21 @@ export default function DiagnosticsV4({
   return (
     <>
       {engine?.placeholder_models && (
-        <div className="border border-[#4c3025] bg-[#14100d] p-2 text-[8px] text-[#e8c9a0] md:text-[9px]"
+        <div className="border border-[#4c3025] bg-[#14100d] p-2 text-[12px] text-[#e8c9a0]"
              title="This engine's own models are still training; the Rotax 914's models answer until they are exported.">
           Placeholder AI: running the 914&apos;s models until this engine&apos;s own finish training.
         </div>
       )}
 
       {ok && !settling && ai?.context_settling && (
-        <div className="border border-[#352722] bg-[#0d0e0d] p-2 text-[8px] text-[#bca18e] md:text-[9px]"
+        <div className="border border-[#352722] bg-[#0d0e0d] p-2 text-[12px] text-[#bca18e]"
              title="The models also read 10- and 60-minute averages of every residual. They fill from the start of the flight; slow sensor drift is judged more surely once they have.">
           Long-term trends still building (first hour of flight).
         </div>
       )}
 
       {settling && (
-        <div role="status" className="border border-[#4c3025] bg-[#0d0e0d] p-2 text-[8px] text-[#d9c0ae] md:text-[9px]">
+        <div role="status" className="border border-[#4c3025] bg-[#0d0e0d] p-2 text-[12px] text-[#d9c0ae]">
           {ai?.settle_reason === "throttle"
             ? "AI settling after a large throttle change - alerts are held until it leaves the last 128 s of flight"
             : "AI settling after takeoff - alerts are held until the last 128 s of flight are above 28 m/s"}
@@ -98,14 +98,14 @@ export default function DiagnosticsV4({
           {/* 1 - Is anything wrong? */}
           <article className={`border p-2 ${ai?.fault_detected ? "border-[#84432c] bg-[#21130f]" : "border-[#2f4a30] bg-[#0d150e]"}`}>
             <div className={`${head} flex items-center justify-between`}>
-              <span>1 &middot; Anything wrong?</span>
+              <span>Anything wrong?</span>
               {ai?.fault_detected ? <AlertTriangle size={11} className="text-[#ff844d]" /> : <CheckCircle2 size={11} className="text-[#7fc87f]" />}
             </div>
             <div className="mt-1 flex items-end justify-between">
-              <strong className={`text-[11px] font-normal md:text-[14px] ${ai?.fault_detected ? "text-[#ff9a72]" : "text-[#a8e0a8]"}`}>
+              <strong className={`text-[13px] font-normal md:text-[14px] ${ai?.fault_detected ? "text-[#ff9a72]" : "text-[#a8e0a8]"}`}>
                 {ai?.fault_detected ? "FAULT" : "NOMINAL"}
               </strong>
-              <span className="text-[7px] uppercase text-[#aa8f7f] md:text-[8px]">{pct(ai?.detection_confidence)} likely</span>
+              <span className="text-[11px] text-[#aa8f7f]">{pct(ai?.detection_confidence)} likely</span>
             </div>
             <Bar value={ai?.detection_confidence ?? 0} tone={ai?.fault_detected ? "bg-[#ff8050]" : "bg-[#7fc87f]"} />
           </article>
@@ -133,9 +133,9 @@ export default function DiagnosticsV4({
 
           {/* 2 - Which part? */}
           <article className={card}>
-            <div className={head}>2 &middot; Which part?</div>
+            <div className={head}>Which part?</div>
             {familyOnly.length > 0 && (
-              <div className="mt-1 border border-[#84642c] bg-[#1c1710] px-1 py-0.5 text-[8px] text-[#ffd27a] md:text-[9px]"
+              <div className="mt-1 border border-[#84642c] bg-[#1c1710] px-1 py-0.5 text-[12px] text-[#ffd27a]"
                    title="The fault family is clear, but no single part in it clears its own threshold yet.">
                 Suspected: {familyOnly.map(familyLabel).join(", ")} - part not yet clear
               </div>
@@ -145,7 +145,7 @@ export default function DiagnosticsV4({
                 <div key={name}
                      title={`${Math.round(f.probability * 100)}% likely (called at ${Math.round(f.threshold * 100)}%)` +
                             (ALTITUDE_MASKED.has(name) ? ". Only observable above the turbo's critical altitude (15,000 ft)." : "")}>
-                  <div className="flex items-center justify-between gap-1 text-[8px] md:text-[9px]">
+                  <div className="flex items-center justify-between gap-1 text-[12px]">
                     <span className={f.present ? "text-[#ff9a72]" : "text-[#aa8f7f]"}>
                       {faultLabel(name)}{ALTITUDE_MASKED.has(name) ? " ↑" : ""}
                     </span>
@@ -164,15 +164,15 @@ export default function DiagnosticsV4({
 
           {/* 3 - Engine or sensor? */}
           <article className={card}>
-            <div className={head}>3 &middot; Engine or sensor?</div>
-            <div className="mt-1 grid grid-cols-3 gap-1">
+            <div className={head}>Engine or sensor?</div>
+            <div className="mt-1 grid grid-cols-2 gap-1">
               {Object.entries(ai?.sensors ?? {}).map(([ch, s]) => {
                 const bad = s.condition !== "none";
                 return (
                   <div key={ch} title={`${sensorLabel(ch)}: ${bad ? s.condition : "fine"} (${Math.round(s.confidence * 100)}%)`}
                        className={`border px-1 py-0.5 ${bad ? "border-[#84642c] bg-[#1c1710]" : "border-[#2a201b]"}`}>
-                    <div className="truncate text-[6px] uppercase tracking-[0.08em] text-[#bca18e] md:text-[7px]">{sensorLabel(ch)}</div>
-                    <div className={`text-[8px] md:text-[9px] ${bad ? "text-[#ffd27a]" : "text-[#7fc87f]"}`}>{bad ? s.condition : "fine"}</div>
+                    <div className="truncate text-[11px] uppercase tracking-[0.08em] text-[#bca18e]">{sensorLabel(ch)}</div>
+                    <div className={`text-[12px] ${bad ? "text-[#ffd27a]" : "text-[#7fc87f]"}`}>{bad ? s.condition : "fine"}</div>
                   </div>
                 );
               })}
@@ -181,13 +181,13 @@ export default function DiagnosticsV4({
 
           {/* 4 - How worn? (wear and operating margin are different questions) */}
           <article className={card}>
-            <div className={head}>4 &middot; How worn?</div>
-            <div className="mt-1 flex items-baseline justify-between text-[8px] md:text-[9px]">
+            <div className={head}>How worn?</div>
+            <div className="mt-1 flex items-baseline justify-between text-[12px]">
               <span className="text-[#d9c4b4]" title="The health head: how worn the engine IS, 100% = as new. Falls over life, faster with a fault.">Wear condition</span>
               <span className="font-mono text-[#efe0d5]">{ai?.wear_condition == null ? "--" : pct(ai.wear_condition)}</span>
             </div>
             <Bar value={ai?.wear_condition ?? 0} tone="bg-[#7fc87f]" />
-            <div className="mt-1.5 flex items-baseline justify-between text-[8px] md:text-[9px]">
+            <div className="mt-1.5 flex items-baseline justify-between text-[12px]">
               <span className="text-[#d9c4b4]" title="How far the MEASURED CHT, EGT, oil temperature and oil pressure are from their certified limits right now. Depends on what the engine is doing, not how worn it is.">Operating margin</span>
               <span className="font-mono text-[#efe0d5]">{pct(ai?.margin_min)}</span>
             </div>
@@ -197,24 +197,24 @@ export default function DiagnosticsV4({
           {/* 5 - Hours left? */}
           <article className={card}>
             <div className={`${head} flex items-center justify-between`}>
-              <span>5 &middot; Hours left?</span>
+              <span>Hours left?</span>
               {ai?.wear_limited && ai.rul_ready !== false && (
-                <span className="border border-[#84432c] px-1 text-[6px] text-[#ff9a72] md:text-[7px]"
+                <span className="border border-[#84432c] px-1 text-[11px] text-[#ff9a72]"
                       title="The model puts this engine's end of life before its scheduled overhaul, by more than its own measured error.">
                   WEAR-LIMITED
                 </span>
               )}
             </div>
             {ai?.rul_ready === false || ai?.rul_hours == null ? (
-              <div className="mt-1 text-[8px] text-[#aa8f7f] md:text-[9px]">Stabilising...</div>
+              <div className="mt-1 text-[12px] text-[#aa8f7f]">Stabilising...</div>
             ) : (
               <>
-                <strong className="text-[11px] font-normal text-[#efe0d5] md:text-[14px]">
+                <strong className="text-[13px] font-normal text-[#efe0d5] md:text-[14px]">
                   {Math.round(ai.rul_hours).toLocaleString()} h
-                  {ai.rul_mae_hours != null && <span className="ml-1 text-[8px] text-[#aa8f7f] md:text-[9px]">&plusmn;{Math.round(ai.rul_mae_hours)}</span>}
+                  {ai.rul_mae_hours != null && <span className="ml-1 text-[12px] text-[#aa8f7f]">&plusmn;{Math.round(ai.rul_mae_hours)}</span>}
                 </strong>
                 {ai.rul_calendar_hours != null && (
-                  <div className="text-[7px] uppercase tracking-[0.1em] text-[#aa8f7f] md:text-[8px]">
+                  <div className="text-[11px] uppercase tracking-[0.1em] text-[#aa8f7f]">
                     calendar {Math.round(ai.rul_calendar_hours).toLocaleString()} h to overhaul
                     {ai.tbo_hours ? ` (TBO ${ai.tbo_hours.toLocaleString()} h)` : ""}
                   </div>
@@ -249,7 +249,7 @@ export default function DiagnosticsV4({
             </button>
           </div>
           {showTruth && (
-            <div className="mt-1 space-y-0.5 text-[8px] text-[#cfe0ef] md:text-[9px]">
+            <div className="mt-1 space-y-0.5 text-[12px] text-[#cfe0ef]">
               <div>
                 Engine: {(truth.faults_present ?? []).length
                   ? (truth.faults_present ?? []).map((f) =>

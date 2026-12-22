@@ -1,4 +1,5 @@
-import { AlertTriangle, CheckCircle2, FileText, Wrench } from "lucide-react";
+import { memo } from "react";
+import { AlertTriangle, CheckCircle2, Wrench } from "lucide-react";
 import { flightHours, formatLifeScale, formatSimClock, isV4Family } from "@/lib/timeScale";
 import DiagnosticsV4 from "@/components/DiagnosticsV4";
 import type { AiResultV4Fields, V4Engine, V4Truth } from "@/lib/v4";
@@ -146,7 +147,7 @@ const AI_CHANNELS = [
 // were removed since Sensr's "All Sensors" list already shows the real
 // telemetry, and this panel's actual job is the AI's diagnosis, not duplicating
 // raw sensor readouts.
-export default function Diagnostics({ ai = null, advisory = null, residuals = null, physicsVersion, link, engineHours, simStatus = null, simSeconds, dataSource, onZeroSensors, frame = null, truth = null, engine = null }: DiagnosticsProps) {
+function Diagnostics({ ai = null, advisory = null, residuals = null, physicsVersion, link, engineHours, simStatus = null, simSeconds, dataSource, onZeroSensors, frame = null, truth = null, engine = null }: DiagnosticsProps) {
   const v4 = isV4Family(ai?.model_version) || isV4Family(physicsVersion);   // v5 answers in v4's shape
   const v3 = !v4 && (ai?.model_version === "v3" || physicsVersion === "v3");
   const labelOf = (c: string) => residuals?.channels?.[c]?.label ?? c;
@@ -154,7 +155,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
     <>
             {advisory && !advisory.insufficient_data && (
               <article className={`border p-2 ${ADVISORY_STYLE[advisory.severity].box}`}>
-                <div className="flex items-center justify-between text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">
+                <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.11em] text-[#bca18e]">
                   <span className="flex items-center gap-1">
                     <Wrench className="h-3 w-3" /> Maintenance Advisory
                   </span>
@@ -162,19 +163,19 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                     {ADVISORY_STYLE[advisory.severity].label}
                   </span>
                 </div>
-                <div className={`mt-1 text-[9px] font-normal md:text-[11px] ${ADVISORY_STYLE[advisory.severity].text}`}>
+                <div className={`mt-1 text-[12px] font-normal ${ADVISORY_STYLE[advisory.severity].text}`}>
                   {advisory.headline}
                 </div>
                 {(advisory.items ?? []).slice(0, 3).map((item) => (
                   <div key={item.code} className="mt-1.5 border-t border-[#2a201b] pt-1.5">
-                    <div className="text-[8px] text-[#d9c4b4] md:text-[9px]">{item.message}</div>
-                    <div className="mt-0.5 text-[8px] text-[#aa8f7f] md:text-[9px]">
+                    <div className="text-[12px] text-[#d9c4b4]">{item.message}</div>
+                    <div className="mt-0.5 text-[12px] text-[#aa8f7f]">
                       <span className="text-[#e68450]">&#8594;</span> {item.action}
                     </div>
                   </div>
                 ))}
                 {(advisory.items ?? []).length > 3 && (
-                  <div className="mt-1 text-[7px] uppercase tracking-[0.1em] text-[#aa8f7f] md:text-[8px]">
+                  <div className="mt-1 text-[11px] uppercase tracking-[0.1em] text-[#aa8f7f]">
                     +{(advisory.items ?? []).length - 3} more
                   </div>
                 )}
@@ -183,19 +184,18 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
     </>
   );
   return (
-    <aside className="panel-shell flex h-full min-h-0 flex-col overflow-hidden p-2.5 md:p-3.5">
+    <aside className="panel-shell flex h-full min-h-0 flex-col overflow-hidden p-2.5">
       <h2 className="panel-heading flex items-center justify-between">
         Diagnostics
         <span className="flex items-center gap-1.5">
           {dataSource === "can" && (
             <span
               title="Sensor readings are arriving from the aircraft over the CAN bus; the twin's physics supplies the expected values."
-              className="border border-[#2f4a30] px-1 text-[7px] tracking-[0.1em] text-[#a8e0a8]"
+              className="border border-[#2f4a30] px-1 text-[11px] tracking-[0.1em] text-[#a8e0a8]"
             >
               CAN LIVE
             </span>
           )}
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#ff722f] shadow-[0_0_7px_#ff5b1d]" />
         </span>
       </h2>
 
@@ -204,7 +204,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
           ~5.56h max simulated duration), just shown as a live counter here
           instead of a static value only visible after stopping. */}
       {simSeconds !== undefined && (
-        <div className="mt-2 flex items-center justify-between border border-[#352722] bg-[#0d0e0d] px-2 py-1.5 text-[8px] uppercase tracking-[0.1em] text-[#bca18e] md:text-[9px]">
+        <div className="mt-2 flex items-center justify-between gap-2 whitespace-nowrap border border-[#352722] bg-[#0d0e0d] px-2 py-1.5 text-xs text-[#bca18e]">
           {v4 ? (
             <>
               {/* v4: two clocks (backend/timescale_v4.py). Flight time is real seconds;
@@ -215,7 +215,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
               <span className="text-right font-mono text-[#efe0d5]"
                     title="Life clock: the engine hour meter. Each flight second ages the engine life_scale seconds, so a demo flight shows wear accumulating.">
                 {engineHours != null ? `${engineHours.toFixed(1)} engine h` : "--"}
-                <span className="ml-1.5 text-[#aa8f7f]">{formatLifeScale(engine?.life_scale)}</span>
+                <span className="ml-1.5 text-[11px] text-[#aa8f7f]">{formatLifeScale(engine?.life_scale)}</span>
               </span>
             </>
           ) : v3 ? (
@@ -237,9 +237,9 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
         </div>
       )}
 
-      <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+      <div className="mt-2.5 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1" tabIndex={0} role="group" aria-label="Diagnosis">
         {(link === "lost" || link === "stale") && (
-          <div role="status" className="border border-[#84432c] bg-[#21130f] p-2 text-[8px] text-[#ff9a72] md:text-[9px]">
+          <div role="status" className="border border-[#84432c] bg-[#21130f] p-2 text-[12px] text-[#ff9a72]">
             {link === "lost"
               ? "Connection to the simulator lost - reconnecting automatically..."
               : "No telemetry for a few seconds - waiting for the simulator..."}
@@ -247,34 +247,34 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
         )}
 
         {simStatus?.shutdown_reason === "engine_failure" && (
-          <div role="alert" className="border border-[#84432c] bg-[#21130f] p-2 text-[8px] text-[#ff9a72] md:text-[9px]">
+          <div role="alert" className="border border-[#84432c] bg-[#21130f] p-2 text-[12px] text-[#ff9a72]">
             ENGINE FAILURE - health held at 0% for {failureWindow(simStatus)}, so the flight was ended
             and the run closed as a failure.
           </div>
         )}
 
         {simStatus?.health === "halted" && !simStatus.shutdown_reason && (
-          <div role="alert" className="border border-[#84432c] bg-[#21130f] p-2 text-[8px] text-[#ff9a72] md:text-[9px]">
+          <div role="alert" className="border border-[#84432c] bg-[#21130f] p-2 text-[12px] text-[#ff9a72]">
             Simulation halted safely after repeated physics faults. Press Start to continue from the last good state.
             {simStatus.last_error && <div className="mt-1 text-[#aa8f7f]">{simStatus.last_error}</div>}
           </div>
         )}
 
         {simStatus?.health === "recovered" && (
-          <div role="status" className="border border-[#84642c] bg-[#1c1710] p-2 text-[8px] text-[#ffd27a] md:text-[9px]">
+          <div role="status" className="border border-[#84642c] bg-[#1c1710] p-2 text-[12px] text-[#ffd27a]">
             Physics fault recovered automatically - the flight continued from the last good state.
           </div>
         )}
 
         {!ai && (
-          <div className="border border-[#352722] bg-[#0d0e0d] p-2 text-[8px] text-[#aa8f7f] md:text-[9px]">
+          <div className="border border-[#352722] bg-[#0d0e0d] p-2 text-[12px] text-[#aa8f7f]">
             Waiting for AI service...
           </div>
         )}
 
         {ai?.status === "warming_up" && ai.steps_collected !== undefined && ai.steps_needed !== undefined && (
           <div className="border border-[#4c3025] bg-[#0d0e0d] p-2">
-            <div className="text-[8px] text-[#d9c0ae] md:text-[9px]">
+            <div className="text-[12px] text-[#d9c0ae]">
               Buffering: {ai.steps_collected} / {ai.steps_needed}s
             </div>
             <div className="mt-1 h-1 overflow-hidden rounded bg-[#211510]">
@@ -284,38 +284,38 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
         )}
 
         {ai?.status === "ok" && ai.settling && !v4 && (
-          <div role="status" className="border border-[#4c3025] bg-[#0d0e0d] p-2 text-[8px] text-[#d9c0ae] md:text-[9px]">
+          <div role="status" className="border border-[#4c3025] bg-[#0d0e0d] p-2 text-[12px] text-[#d9c0ae]">
             AI settling after takeoff - fault alerts are held until the last 128 s of flight are above {v4 ? 28 : 32} m/s.
           </div>
         )}
 
         {ai?.status === "ai_unsupported_engine" && (
-          <div className="border border-[#4c3025] bg-[#14100d] p-2 text-[8px] text-[#e8c9a0] md:text-[9px]">
+          <div className="border border-[#4c3025] bg-[#14100d] p-2 text-[12px] text-[#e8c9a0]">
             No AI model for this engine yet. Physics, residuals and the advisory keep working.
           </div>
         )}
 
         {ai?.status === "ai_service_unavailable" && (
-          <div className="border border-[#84432c] bg-[#21130f] p-2 text-[8px] text-[#ff9a72] md:text-[9px]">
+          <div className="border border-[#84432c] bg-[#21130f] p-2 text-[12px] text-[#ff9a72]">
             AI service unavailable{simStatus?.ai_breaker && simStatus.ai_breaker !== "closed" ? " - retrying automatically" : ""}. The simulation keeps running.
           </div>
         )}
 
         {residuals?.enabled && !isV4Family(residuals.version) && (
           <article className="border border-[#352722] bg-[#0d0e0d] p-2">
-            <div className="flex items-center justify-between text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">
+            <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.11em] text-[#bca18e]">
               <span>Physics Residuals</span>
               <span className="font-mono text-[#efe0d5]">wear idx {(residuals.degradation_index ?? 0).toFixed(2)}</span>
             </div>
             {residuals.zeroing ? (
-              <div role="status" className="mt-1 text-[8px] text-[#ffd27a] md:text-[9px]">
+              <div role="status" className="mt-1 text-[12px] text-[#ffd27a]">
                 Zeroing sensors - hold steady{residuals.samples_left != null ? ` (${residuals.samples_left} s)` : ""}
               </div>
             ) : (
               <>
                 <div
                   title="Each sensor is compared with what the physics model expects at this power, airspeed, altitude and wear. A channel is listed when the gap is too large to be noise - the reading and the physics disagree, so either the engine or that sender is off."
-                  className={`mt-1 text-[8px] md:text-[9px] ${(residuals.deviations?.length ?? 0) > 0 ? "text-[#ff9a72]" : "text-[#7fc87f]"}`}
+                  className={`mt-1 text-[12px] ${(residuals.deviations?.length ?? 0) > 0 ? "text-[#ff9a72]" : "text-[#7fc87f]"}`}
                 >
                   {(residuals.deviations?.length ?? 0) > 0
                     ? `Reading differs from physics expectation: ${(residuals.deviations ?? []).map(labelOf).join(", ")}`
@@ -329,7 +329,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                   const gap = ch.residual > 0 ? `+${ch.residual}` : `${ch.residual}`;
                   const pct = ch.expected !== 0 ? (100 * ch.residual) / Math.abs(ch.expected) : null;
                   return (
-                    <div key={c} className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[7px] text-[#e0c2ae] md:text-[8px]">
+                    <div key={c} className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[11px] text-[#e0c2ae]">
                       <span>
                         {ch.label} {ch.measured}{ch.unit} vs {ch.expected}{ch.unit} expected
                       </span>
@@ -342,7 +342,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                 })}
               </>
             )}
-            <div className="mt-1 flex items-center justify-between gap-2 text-[7px] text-[#aa8f7f] md:text-[8px]">
+            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[#aa8f7f]">
               <span title="Sender offsets measured on a known-healthy run and subtracted from every reading">
                 {residuals.offsets && Object.keys(residuals.offsets).length > 0
                   ? `Offsets: ${Object.entries(residuals.offsets).map(([c, v]) => `${labelOf(c)} ${v > 0 ? "+" : ""}${v.toFixed(1)}`).join(", ")}`
@@ -367,7 +367,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
         {ai?.status === "ok" && !v4 && (
           <>
             <article className={`border p-2 ${ai.fault_detected ? "border-[#84432c] bg-[#21130f]" : "border-[#2f4a30] bg-[#0d150e]"}`}>
-              <div className="flex items-center justify-between text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">
+              <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.11em] text-[#bca18e]">
                 <span>Fault Status</span>
                 {ai.fault_detected ? (
                   <AlertTriangle size={11} className="text-[#ff844d]" />
@@ -376,10 +376,10 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                 )}
               </div>
               <div className="mt-1 flex items-end justify-between gap-1">
-                <strong className={`text-[11px] font-normal md:text-[14px] ${ai.fault_detected ? "text-[#ff9a72]" : "text-[#a8e0a8]"}`}>
+                <strong className={`text-[13px] font-normal md:text-[14px] ${ai.fault_detected ? "text-[#ff9a72]" : "text-[#a8e0a8]"}`}>
                   {ai.fault_detected ? "DETECTED" : "NOMINAL"}
                 </strong>
-                <span className="text-[7px] uppercase text-[#aa8f7f] md:text-[8px]">
+                <span className="text-[11px] text-[#aa8f7f]">
                   {Math.round((ai.detection_confidence ?? 0) * 100)}% conf
                 </span>
               </div>
@@ -387,13 +387,13 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
 
             <div className="grid grid-cols-2 gap-2">
               <article className={`border p-2 ${ai.airframe_crashed ? "border-[#84432c] bg-[#21130f]" : "border-[#352722] bg-[#0d0e0d]"}`}>
-                <div className="text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">Health</div>
-                <strong className={`text-[11px] font-normal md:text-[14px] ${ai.airframe_crashed ? "text-[#ff9a72]" : "text-[#efe0d5]"}`}>
+                <div className="text-[11px] uppercase tracking-[0.11em] text-[#bca18e]">Health</div>
+                <strong className={`text-[13px] font-normal md:text-[14px] ${ai.airframe_crashed ? "text-[#ff9a72]" : "text-[#efe0d5]"}`}>
                   {(ai.health_percent ?? 0).toFixed(1)}%
                 </strong>
                 {ai.airframe_crashed && (
                   <div
-                    className="mt-0.5 text-[7px] uppercase tracking-[0.1em] text-[#ff9a72] md:text-[8px]"
+                    className="mt-0.5 text-[11px] uppercase tracking-[0.1em] text-[#ff9a72]"
                     title={ai.health_percent_raw != null
                       ? `Airframe destroyed. The engine model's own last reading was ${ai.health_percent_raw.toFixed(1)}% - it describes the seconds before impact, not the wreck.`
                       : 'Airframe destroyed.'}
@@ -403,8 +403,8 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                 )}
               </article>
               <article className="border border-[#352722] bg-[#0d0e0d] p-2">
-                <div className="text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">RUL</div>
-                <strong className="text-[11px] font-normal text-[#efe0d5] md:text-[14px]">
+                <div className="text-[11px] uppercase tracking-[0.11em] text-[#bca18e]">RUL</div>
+                <strong className="text-[13px] font-normal text-[#efe0d5] md:text-[14px]">
                   {ai.rul_ready === false || ai.rul_percent_remaining == null
                     ? <span className="text-[#aa8f7f]">--</span>
                     : `${ai.rul_percent_remaining.toFixed(1)}%`}
@@ -421,7 +421,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                       className="mt-0.5"
                       title="The remaining-life head needs a full window of in-envelope flight (above 32 m/s) before its estimate means anything. Until then it would be extrapolating, and the reading could rise - which remaining life never does."
                     >
-                      <div className="flex items-baseline justify-between text-[7px] uppercase tracking-[0.1em] text-[#aa8f7f] md:text-[8px]">
+                      <div className="flex items-baseline justify-between text-[11px] uppercase tracking-[0.1em] text-[#aa8f7f]">
                         <span>Stabilising</span>
                         {left != null && <span className="font-mono">{Math.ceil(left)}s</span>}
                       </div>
@@ -436,7 +436,7 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                 })()}
                 {v3 && ai.rul_ready !== false && ai.rul_hours != null && (
                   <div
-                    className="mt-0.5 text-[7px] uppercase tracking-[0.1em] text-[#aa8f7f] md:text-[8px]"
+                    className="mt-0.5 text-[11px] uppercase tracking-[0.1em] text-[#aa8f7f]"
                     title={ai.rul_mae_hours != null ? `Uncertainty band: the model's measured error on held-out data for an engine at this life stage (±${Math.round(ai.rul_mae_hours)} h).` : undefined}
                   >
                     {Math.round(ai.rul_hours).toLocaleString()}
@@ -448,10 +448,10 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
 
             {v3 && ai.failure_modes && (
               <article className="border border-[#352722] bg-[#0d0e0d] p-2">
-                <div className="text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">Engine Failure Modes</div>
+                <div className="text-[11px] uppercase tracking-[0.11em] text-[#bca18e]">Engine Failure Modes</div>
                 <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5">
                   {Object.entries(ai.failure_modes).map(([mode, fm]) => (
-                    <div key={mode} className="flex items-center justify-between gap-1 text-[8px] md:text-[9px]">
+                    <div key={mode} className="flex items-center justify-between gap-1 text-[12px]">
                       <span className={`capitalize ${fm.present ? "text-[#ff9a72]" : "text-[#aa8f7f]"}`}>{mode.replace(/_/g, " ")}</span>
                       <span className={fm.present ? "text-[#ff9a72]" : "text-[#7fc87f]"}>
                         {fm.present ? `${Math.round(fm.severity_percent)}%` : "OK"}
@@ -492,11 +492,11 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
                   : "text-[#7fc87f]";
                 return (
                   <article key={ch.key} className={`border p-1.5 ${active ? "border-[#84432c] bg-[#21130f]" : elevated ? "border-[#4c3025] bg-[#14100d]" : "border-[#352722] bg-[#0d0e0d]"}`}>
-                    <div className="flex items-center justify-between text-[7px] uppercase tracking-[0.1em] text-[#bca18e] md:text-[8px]">
+                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.1em] text-[#bca18e]">
                       <span>{ch.label}</span>
                       <span>{pct}%</span>
                     </div>
-                    <div className={`mt-0.5 text-[9px] font-normal md:text-[10px] ${tone}`}>
+                    <div className={`mt-0.5 text-[12px] font-normal ${tone}`}>
                       {uncalibrated
                         ? <span title="This engine's model is not reliable on this channel">Uncalibrated</span>
                         : severe && !classified
@@ -511,9 +511,8 @@ export default function Diagnostics({ ai = null, advisory = null, residuals = nu
         )}
       </div>
 
-      <div className="mt-2 shrink-0 border border-[#382b25] bg-[#0c0d0c] p-2 text-center text-[7px] uppercase tracking-[0.12em] text-[#aa8f7f] md:text-[9px]">
-        <FileText className="mr-1 inline-block h-3 w-3 text-[#e68450]" /> System logs
-      </div>
     </aside>
   );
 }
+
+export default memo(Diagnostics);

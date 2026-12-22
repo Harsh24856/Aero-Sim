@@ -1,17 +1,16 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Sensr from "@/components/Sensr";
 import Simulator, { type SimTelemetry, type ResumeState } from "@/components/Simulator";
-import Meters, { ENGINE_INPUTS, type RawTelemetry, mpsToKnots } from "@/components/Meters";
-import ForecastPanel from "@/components/ForecastPanel";
-import CopilotPanel from "@/components/CopilotPanel";
-import AcousticPanel from "@/components/AcousticPanel";
-import EngineHeatmap from "@/components/EngineHeatmap";
+import Meters from "@/components/Meters";
+import { ENGINE_INPUTS, type RawTelemetry, knotsToMps, mpsToKnots } from "@/lib/telemetry";
 import { shouldForecast } from "@/lib/forecast";
 import Diagnostics, { failureWindow, type AiResult, type Advisory, type Residuals, type LinkState, type SimStatus } from "@/components/Diagnostics";
 import { envAt, eventRequest, eventsFor, getPreset, legAt, presetDuration } from "@/lib/missionPresets";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { engineHoursOfWear, flightHours, formatSimClock, isV4Family, usesEngineHours } from "@/lib/timeScale";
@@ -21,6 +20,22 @@ import ScenarioPanel from "@/components/ScenarioPanel";
 import type { V4Engine, V4Truth } from "@/lib/v4";
 import { EngineSound } from "@/lib/engineSound";
 import { API, WS_URL } from "@/lib/api";
+import { throttle as atMostEvery } from "@/lib/throttle";
+import { useStable } from "@/lib/useStable";
+
+// Below the cockpit's first screen, so their code arrives after it.
+const ForecastPanel = dynamic(() => import("@/components/ForecastPanel"));
+const CopilotPanel = dynamic(() => import("@/components/CopilotPanel"));
+const AcousticPanel = dynamic(() => import("@/components/AcousticPanel"));
+const EngineHeatmap = dynamic(() => import("@/components/EngineHeatmap"));
+
+// The backend sends 20 frames a second. The instruments redraw at half that, which is
+// already faster than anyone reads a number.
+const FRAME_MS = 100;
+const post = (path: string, body: unknown) => fetch(`${API}${path}`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+});
+const round = (v: number | undefined, digits: number) => (typeof v === "number" ? Number(v.toFixed(digits)) : undefined);
 
 
 function SimulatePageInner() {
@@ -82,6 +97,7 @@ function SimulatePageInner() {
   // slider opened with its readout and its thumb disagreeing - the thumb pinned
   // at the floor while the output showed a value the control could not express.
   const [airspeedTarget, setAirspeedTarget] = useState(35); // m/s
+  const onTargetKnotsChange = useCallback((kt: number) => setAirspeedTarget(knotsToMps(kt)), []);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
   // Frames arrive only while the backend is flying. A live feed on a page that has not
@@ -131,17 +147,13 @@ function SimulatePageInner() {
     ? Object.fromEntries([...ENGINE_INPUTS.map((f) => f.key), "oil_thermostat_open"].map((k) => [k, rawTelemetry[k as keyof RawTelemetry]])) as RawTelemetry
     : null;
   const baseInputs = liveInputs ?? preInputs;
-  const engineInputs: RawTelemetry | null = baseInputs ? { ...baseInputs, ...inputOverride } : null;
+  const engineInputs = useStable<RawTelemetry | null>(baseInputs ? { ...baseInputs, ...inputOverride } : null);
   const applyInputs = useCallback((inputs: RawTelemetry) => {
     if (Object.keys(inputs).length === 0) return;
     setInputOverride((o) => ({ ...o, ...inputs }));
-    fetch(`${API}/params`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(inputs),
-    }).catch(() => {});
+    post("/params", inputs).catch(() => {});
   }, []);
-  const onEngineInputChange = (key: keyof RawTelemetry, value: number | boolean) => applyInputs({ [key]: value });
+  const onEngineInputChange = useCallback((key: keyof RawTelemetry, value: number | boolean) => applyInputs({ [key]: value }), [applyInputs]);
   // v3 "flight time" is the engine hour meter: wear x TBO, exactly TBO minus the true
   // RUL. A per-session delta was tried first and read 0.0 h - its baseline was taken
   // from the previous flight's last frame (higher wear) before the new twin's first
@@ -150,8 +162,13 @@ function SimulatePageInner() {
   const liveTbo = (rawTelemetry as { tbo_hours?: number } | null)?.tbo_hours;
   // physics v4: the engine being flown and the injected truth ride in every frame.
   const liveFrame = rawTelemetry as unknown as Record<string, unknown> | null;
-  const liveTruth = (liveFrame?.truth as V4Truth | undefined) ?? null;
-  const liveEngine = (liveFrame?.engine as V4Engine | undefined) ?? null;
+  const liveTruth = useStable((liveFrame?.truth as V4Truth | undefined) ?? null);
+  const liveEngine = useStable((liveFrame?.engine as V4Engine | undefined) ?? null);
+  const applicableFaults = useStable(liveFrame?.applicable_faults as string[] | undefined);
+  // The twin chart plots one point per flight second; it needs no more frames than that.
+  const flightSecond = typeof rawTelemetry?.time === "number" ? Math.floor(rawTelemetry.time) : undefined;
+  const chartFrame = useRef<{ second: number | undefined; frame: Record<string, unknown> | null }>({ second: undefined, frame: null });
+  if (chartFrame.current.second !== flightSecond) chartFrame.current = { second: flightSecond, frame: liveFrame };
   // A saved engine chosen in ScenarioPanel: /start continues it from its hour meter.
   const [savedEngineId, setSavedEngineId] = useState<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -283,7 +300,19 @@ function SimulatePageInner() {
     let retry = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastFrame = Date.now();
-    let feedTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastFeed = 0;
+    // Each frame carries the whole state, so showing only the newest one loses nothing.
+    // The AI, advisory and residual blocks change once a second: keep the old object
+    // while its content is the same, and their panels stay still.
+    const keep = <T,>(next: T) => (prev: T) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+    const show = atMostEvery<Record<string, unknown>>(FRAME_MS, (data) => {
+      if ("ai" in data) setAiResult(keep((data.ai as AiResult | null) ?? null));
+      if (data.advisory) setAdvisory(keep<Advisory | null>(data.advisory as Advisory));
+      if ("residuals" in data) setResiduals(keep((data.residuals as Residuals | null) ?? null));
+      // The loop lag moves on every frame and no panel shows it.
+      if (data.sim_status) setSimStatus(keep<SimStatus | null>({ ...(data.sim_status as SimStatus), loop_lag_ms: 0 }));
+      setRawTelemetry(data as unknown as RawTelemetry);   // full payload - all raw features for Sensr
+    });
 
     const connect = () => {
       setLink((l) => (l === "open" ? "connecting" : l));
@@ -299,20 +328,13 @@ function SimulatePageInner() {
         }
         lastFrame = Date.now();
         setLink((l) => (l === "open" ? l : "open"));
-        setFeedLive(true);
-        if (feedTimer) clearTimeout(feedTimer);
-        feedTimer = setTimeout(() => setFeedLive(false), 2000);
-        if ("ai" in data) setAiResult((data.ai as AiResult | null) ?? null);
-        if (data.advisory) setAdvisory(data.advisory as Advisory);
-        if ("residuals" in data) setResiduals((data.residuals as Residuals | null) ?? null);
-        if (data.sim_status) {
-          const st = data.sim_status as SimStatus;
-          setSimStatus(st);
-          if (st.shutdown_reason === "engine_failure") {
-            onEngineFailureRef.current?.(st.closed_simulation_id ?? null, failureWindow(st));
-          }
+        // The first frame after connecting can be the last flight's closing reading.
+        if (data.running !== false) { lastFeed = lastFrame; setFeedLive(true); }
+        show(data);
+        const st = data.sim_status as SimStatus | undefined;
+        if (st?.shutdown_reason === "engine_failure") {
+          onEngineFailureRef.current?.(st.closed_simulation_id ?? null, failureWindow(st));
         }
-        setRawTelemetry(data as unknown as RawTelemetry);   // full payload - all raw features for Sensr
       };
       ws.onerror = () => { /* onclose follows and handles the retry */ };
       ws.onclose = () => {
@@ -330,6 +352,7 @@ function SimulatePageInner() {
     // the socket ourselves so onclose reconnects. Idle (not flying) sends no frames, so
     // only act while a flight is live.
     const watchdog = setInterval(() => {
+      if (Date.now() - lastFeed > 2000) setFeedLive(false);
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN || !flyingRef.current) { lastFrame = Date.now(); return; }
       const silent = Date.now() - lastFrame;
@@ -344,13 +367,11 @@ function SimulatePageInner() {
     return () => {
       closedByPage = true;
       if (timer) clearTimeout(timer);
-      if (feedTimer) clearTimeout(feedTimer);
+      show.cancel();
       clearInterval(watchdog);
       wsRef.current?.close();
     };
   }, []);
-
-  const onTelemetryChange = useCallback((t: SimTelemetry) => setLiveTelemetry(t), []);
 
   // A crashed airframe is not a healthy engine, whatever the model last inferred from
   // its 128-sample window: that window describes the seconds BEFORE impact, so it keeps
@@ -435,9 +456,7 @@ function SimulatePageInner() {
       firedEvents.current.add(key);
       setLastEvent(e.label);
       const { path, body } = eventRequest(e.action);
-      fetch(`${API}${path}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-      }).catch(() => {});
+      post(path, body).catch(() => {});
     }
   }, [preset, started, paused, resumePending, missionElapsed, engineParam]);
 
@@ -451,6 +470,7 @@ function SimulatePageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset, autopilotOn, started, resumePending]);
 
+  const lastParams = useRef({ key: "", at: 0 });
   // AoA comes directly from Simulator's pitch (see Simulator.tsx's formatPitch -
   // altitude changes there produce a pitch angle, which IS our AoA). Forwarded to
   // the real backend alongside altitude/throttle/airspeed, throttled to match the
@@ -461,22 +481,23 @@ function SimulatePageInner() {
     // flight at that moment are the simulator's fresh-takeoff defaults, and
     // sending them would overwrite the very state we are about to adopt.
     if (resumePending) return;
-    fetch(`${API}/params`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        altitude: liveTelemetry.altitude,
-        throttle: throttle / 100,
-        airspeed: liveTelemetry.speed,
-        aoa: liveTelemetry.pitch,
-        // What the mission or the pilot set under "Inputs to the engine". Undefined
-        // (dropped from the JSON) leaves the twin's value alone, so a v4 scenario keeps
-        // its own day; v2/v3 twins start on a standard day anyway.
-        isa_dev_c: inputOverride.isa_dev_c,
-      }),
-    }).catch(() => {
-      // Backend not running is not a reason to break the local simulator display -
-      // degrade gracefully, same pattern used in ai.py's own error handling.
+    const params = {
+      altitude: liveTelemetry.altitude,
+      throttle: throttle / 100,
+      airspeed: liveTelemetry.speed,
+      aoa: liveTelemetry.pitch,
+      // What the mission or the pilot set under "Inputs to the engine". Undefined
+      // (dropped from the JSON) leaves the twin's value alone, so a v4 scenario keeps
+      // its own day; v2/v3 twins start on a standard day anyway.
+      isa_dev_c: inputOverride.isa_dev_c,
+    };
+    // In steady flight nothing changes ten times a second. Unchanged values still go out
+    // once a second, so a backend that restarted or resumed gets them again.
+    const key = JSON.stringify(params);
+    if (key === lastParams.current.key && Date.now() - lastParams.current.at < 1000) return;
+    lastParams.current = { key, at: Date.now() };
+    post("/params", params).catch(() => {
+      // Backend not running is not a reason to break the local simulator display.
     });
   }, [started, paused, liveTelemetry, throttle, resumePending, inputOverride.isa_dev_c]);
 
@@ -486,6 +507,7 @@ function SimulatePageInner() {
   // signed in -> redirect to /login instead of starting anything, matching how
   // the login page itself already has a "browse without an account" escape
   // hatch for anyone who genuinely does not want to sign up.
+  const [startError, setStartError] = useState<string | null>(null);
   const onStart = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
     const userId = data.session?.user?.id ?? null;
@@ -493,22 +515,19 @@ function SimulatePageInner() {
       router.push("/login");
       return;
     }
+    setStartError(null);
     setStoppedSummary(null);   // dismiss any previous run's summary card
     void ensureSound();
     everStartedRef.current = true;
     setStarted(true);
     try {
-      const res = await fetch(`${API}/start`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: userId, ...(savedEngineId != null ? { engine_id: savedEngineId } : {}),
-                               inputs: inputOverride, ...(preset ? { mission: preset.id } : {}) }),
-      });
+      const res = await post("/start", { user_id: userId, ...(savedEngineId != null ? { engine_id: savedEngineId } : {}),
+                                         inputs: inputOverride, ...(preset ? { mission: preset.id } : {}) });
       const json = await res.json().catch(() => null);
       if (json?.status === "error") {
         // v4 refuses an engine it cannot fly (another model, worn out) - say why.
         setStarted(false);
-        window.alert(json.message ?? "The simulator could not start this engine.");
+        setStartError(json.message ?? "The simulator could not start this engine.");
       }
     } catch {
       // backend optional for the local game/gauges to work
@@ -550,11 +569,24 @@ function SimulatePageInner() {
     });
   }, []);
 
+  const zeroSensors = useCallback(() => { post("/residuals/zero", {}).catch(() => {}); }, []);
+
   // Explicit "Stop Simulation" - genuinely ends the flight (not a pause): calls
   // /stop, which main.py already persists to Supabase (closes the simulations row
   // with outcome="stopped" and the last known health/RUL values), then resets the
   // frontend UI back to its pre-start state so the game/gauges show "stopped"
   // rather than leaving a paused-looking UI that implies resuming is still possible.
+  const latest = useRef({ aiResult, time: rawTelemetry?.time, sessionEngineHours });
+  latest.current = { aiResult, time: rawTelemetry?.time, sessionEngineHours };
+  const lastReadings = useCallback(() => {
+    const { aiResult: ai, time, sessionEngineHours: hours } = latest.current;
+    return {
+      healthPercent: ai?.status === "ok" ? ai.health_percent ?? null : null,
+      rulPercent: ai?.status === "ok" ? ai.rul_percent_remaining ?? null : null,
+      simSeconds: time ?? 0,
+      engineHours: hours,
+    };
+  }, []);
   const onStopClick = useCallback(async () => {
     let stopSucceeded = false;
     let closedId: number | null = null;
@@ -574,16 +606,13 @@ function SimulatePageInner() {
     }
     setStoppedSummary({
       simulationId: closedId,
-      healthPercent: aiResult?.status === "ok" ? aiResult.health_percent ?? null : null,
-      rulPercent: aiResult?.status === "ok" ? aiResult.rul_percent_remaining ?? null : null,
-      simSeconds: rawTelemetry?.time ?? 0,
-      engineHours: sessionEngineHours,
-      outcome: stopSucceeded ? "Saved" : "Stopped locally (backend unreachable - not saved)",
+      ...lastReadings(),
+      outcome: stopSucceeded ? "Saved" : "Not saved: the simulator could not be reached",
     });
     soundRef.current?.stop();
     setStarted(false);
     setPaused(false);
-  }, [aiResult, rawTelemetry, sessionEngineHours]);
+  }, [lastReadings]);
 
   // The engine failed and the backend ended the flight itself. Same teardown as Stop,
   // minus the POST: main.py has already stopped its loop and closed the run (outcome
@@ -595,16 +624,13 @@ function SimulatePageInner() {
     flyingRef.current = false;
     setStoppedSummary({
       simulationId: simId,
-      healthPercent: aiResult?.status === "ok" ? aiResult.health_percent ?? null : null,
-      rulPercent: aiResult?.status === "ok" ? aiResult.rul_percent_remaining ?? null : null,
-      simSeconds: rawTelemetry?.time ?? 0,
-      engineHours: sessionEngineHours,
-      outcome: `ended by ENGINE FAILURE - health at 0% for ${window}`,
+      ...lastReadings(),
+      outcome: `Engine failure: health stayed at 0% for ${window}`,
     });
     soundRef.current?.stop();
     setStarted(false);
     setPaused(false);
-  }, [aiResult, rawTelemetry, sessionEngineHours]);
+  }, [lastReadings]);
   useEffect(() => { onEngineFailureRef.current = onEngineFailure; }, [onEngineFailure]);
 
   // The post-flight summary is generated by a fire-and-forget task on /stop, so
@@ -667,6 +693,13 @@ function SimulatePageInner() {
     };
   }, []);
 
+  const flying = started && !paused;
+  const liveMargins = (rawTelemetry as { margins?: Record<string, number> } | null)?.margins;
+  const heat = useStable({
+    cht: round(rawTelemetry?.cht, 1), egt: round(rawTelemetry?.egt, 1), oil_temp: round(rawTelemetry?.oil_temp, 1),
+    margins: liveMargins && { cht: round(liveMargins.cht, 2), egt: round(liveMargins.egt, 2), oil_temp: round(liveMargins.oil_temp, 2) },
+  });
+
   return (
     <>
       {/* No site navbar: the cockpit takes the whole screen. From md up the grid is
@@ -674,10 +707,10 @@ function SimulatePageInner() {
           scroll. On a phone the three columns stack, and one fixed screen height
           squeezed the flight display to a sliver: there the page scrolls and each panel
           keeps a minimum height. The exit link above the sensors is the way out. */}
-      <div className="grid grid-cols-1 gap-2 bg-[#050403] p-2 md:h-[100dvh] md:grid-cols-[240px_1fr_240px] md:overflow-hidden">
+      <div className="grid grid-cols-1 gap-2 bg-[#050403] p-2 md:h-[100dvh] md:grid-cols-[240px_1fr_240px] xl:grid-cols-[272px_1fr_296px] md:overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-col gap-2">
-          <Link href="/engine" className="flex min-h-[44px] shrink-0 items-center gap-2 rounded border border-[#4c3025] bg-[#140f0c] px-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#d6baa6] transition-colors hover:border-tertiary hover:text-tertiary">
-            <span aria-hidden>&larr;</span> Exit cockpit
+          <Link href="/engine" className="flex min-h-[44px] shrink-0 items-center gap-2 rounded-md border border-[#4c3025] bg-[#140f0c] px-3 text-sm font-semibold text-[#d6baa6] transition-colors hover:border-tertiary hover:text-tertiary">
+            <ArrowLeft size={16} aria-hidden /> Exit cockpit
           </Link>
           <Sensr
             rawTelemetry={rawTelemetry}
@@ -692,10 +725,10 @@ function SimulatePageInner() {
           {preset && (
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 rounded border border-[#4c3025] bg-[#140f0c] px-2.5 py-1.5">
               <div className="flex items-baseline gap-2 min-w-0">
-                <span className="text-[8px] uppercase tracking-[0.12em] text-[#bca18e] md:text-[9px]">Mission</span>
-                <span className="truncate text-[11px] font-bold text-[#efe0d5] md:text-[13px]">{preset.name}</span>
+                <span className="text-[11px] uppercase tracking-[0.12em] text-[#bca18e]">Mission</span>
+                <span className="truncate text-[13px] font-bold text-[#efe0d5] md:text-[13px]">{preset.name}</span>
                 {activeLeg && (
-                  <span className="truncate text-[9px] text-[#aa8f7f] md:text-[11px]">
+                  <span className="truncate text-[12px] text-[#aa8f7f]">
                     {missionT0.current === null
                       ? "Starts when the AI comes online"
                       : <>T+{formatSimClock(missionElapsed)} / {formatSimClock(presetDuration(preset))} &middot; Leg {activeLeg.index + 1}/{preset.legs.length} &middot; {activeLeg.leg.label}
@@ -704,18 +737,18 @@ function SimulatePageInner() {
                   </span>
                 )}
                 {started && (nextEvent || lastEvent) && (
-                  <span className="truncate text-[9px] text-[#ffd27a] md:text-[11px]">
+                  <span className="truncate text-[12px] text-[#ffd27a]">
                     {nextEvent ? <>Next: {nextEvent.label} at T+{formatSimClock(nextEvent.at)}</> : <>Event: {lastEvent}</>}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <span className={`text-[8px] font-bold uppercase tracking-[0.12em] md:text-[9px] ${autopilotOn ? "text-[#7fc87f]" : "text-[#ff9a72]"}`}>
+                <span className={`text-[11px] font-bold uppercase tracking-[0.12em] ${autopilotOn ? "text-[#7fc87f]" : "text-[#ff9a72]"}`}>
                   {autopilotOn ? "Autopilot engaged" : "Manual control"}
                 </span>
                 <button
                   onClick={() => setAutopilotOn((v) => !v)}
-                  className="rounded border border-[#4c3025] bg-[#1a110d] px-2.5 py-1 text-[8px] font-bold uppercase tracking-[0.12em] text-[#e8c9a0] transition-colors hover:text-[#ff8050] md:text-[9px]"
+                  className="rounded border border-[#4c3025] bg-[#1a110d] px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[#e8c9a0] transition-colors hover:text-[#ff8050]"
                 >
                   {autopilotOn ? "Take control" : "Re-engage"}
                 </button>
@@ -727,12 +760,18 @@ function SimulatePageInner() {
               api={API}
               engineModel={engineParam}
               started={started}
-              applicableFaults={(liveFrame?.applicable_faults as string[] | undefined) ?? []}
+              applicableFaults={applicableFaults}
               onEngineChoice={setSavedEngineId}
               truth={liveTruth}
-              onInputs={(i) => setPreInputs(i as RawTelemetry | null)}
+              onInputs={setPreInputs}
               initialScenario={preset?.scenario}
             />
+          )}
+          {startError && (
+            <div role="alert" className="flex shrink-0 items-center justify-between gap-3 rounded-md border border-[#84432c] bg-[#21130f] px-3 py-2 text-[13px] text-[#ff9a72]">
+              {startError}
+              <button type="button" onClick={() => setStartError(null)} className="min-h-8 shrink-0 px-2 font-semibold text-[#f8efdd] hover:text-tertiary">Dismiss</button>
+            </div>
           )}
           <div data-testid="flight-display" className="relative h-[400px] pt-9 md:h-auto md:min-h-0 md:flex-[50_1_0%] md:pt-0">
             {/* Bottom-right: the top corners carry the HUD's HDG/ALT and TAS/R-C readouts.
@@ -751,20 +790,20 @@ function SimulatePageInner() {
                 <div className="text-[13px] font-bold uppercase tracking-[0.14em] text-[#f8efdd] md:text-[16px]">
                   A flight is already running
                 </div>
-                <div className="max-w-sm text-[11px] text-[#bca18e]">
+                <div className="max-w-sm text-[13px] text-[#bca18e]">
                   It was started outside this page (another tab or a script).
                   The panels show it live. Stop it to fly from here.
                 </div>
                 <button
                   onClick={onStopClick}
-                  className="rounded border border-[#7a3030] bg-[#5a2020] px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#f8efdd]"
+                  className="rounded border border-[#7a3030] bg-[#5a2020] px-3 py-1.5 text-[13px] font-bold uppercase tracking-[0.12em] text-[#f8efdd]"
                 >
                   Stop that flight
                 </button>
               </div>
             )}
             {resumePending ? (
-              <div className="flex h-full items-center justify-center rounded border border-outline-variant/30 bg-black/40 text-[11px] uppercase tracking-[0.15em] text-tertiary">
+              <div className="flex h-full items-center justify-center rounded border border-outline-variant/30 bg-black/40 text-[13px] uppercase tracking-[0.15em] text-tertiary">
                 Restoring flight state...
               </div>
             ) : (
@@ -773,7 +812,7 @@ function SimulatePageInner() {
               engine={engineParam}
               autopilot={!!preset && autopilotOn}
               altitudeTarget={activeLeg?.leg.altitude}
-              onTelemetryChange={onTelemetryChange}
+              onTelemetryChange={setLiveTelemetry}
               throttle={throttle}
               onThrottleChange={setThrottle}
               airspeedTarget={airspeedTarget}
@@ -790,12 +829,12 @@ function SimulatePageInner() {
               // While the aircraft is on the CAN bus it owns the set-points (main.py ignores
               // the sliders), so the gauges show its values from telemetry, not local state.
               canLive={canLive}
-              speedKnots={canLive ? mpsToKnots(Number(rawTelemetry?.airspeed ?? 0)) : liveTelemetry ? mpsToKnots(liveTelemetry.speed) : 0}
-              altitude={canLive ? Number(rawTelemetry?.altitude ?? 0) : liveTelemetry?.altitude ?? 0}
+              speedKnots={Math.round(mpsToKnots(canLive ? Number(rawTelemetry?.airspeed ?? 0) : liveTelemetry?.speed ?? 0))}
+              altitude={Math.round(canLive ? Number(rawTelemetry?.altitude ?? 0) : liveTelemetry?.altitude ?? 0)}
               throttle={canLive ? Math.round(Number(rawTelemetry?.throttle ?? 0) * 100) : throttle}
               onThrottleChange={setThrottle}
-              airspeedTarget={airspeedTarget}
-              onAirspeedTargetChange={setAirspeedTarget}
+              targetKnots={Math.round(mpsToKnots(airspeedTarget))}
+              onTargetKnotsChange={onTargetKnotsChange}
               started={started}
               onStart={onStart}
               paused={paused}
@@ -811,105 +850,82 @@ function SimulatePageInner() {
             whatever the backend telemetry stream happens to contain (which could
             be leftover/unrelated to this frontend session entirely), showing a
             "moving" flight time even while paused or never started. */}
-        <Diagnostics ai={aiForPanel} advisory={advisory} residuals={residuals} physicsVersion={livePhysicsVersion} link={started && !paused ? link : undefined} engineHours={started ? sessionEngineHours : undefined} simStatus={simStatus} simSeconds={started && !paused ? rawTelemetry?.time : undefined} dataSource={started ? (rawTelemetry as { data_source?: string } | null)?.data_source : undefined} onZeroSensors={started && !paused && !isV4Family(livePhysicsVersion) ? () => { fetch(`${API}/residuals/zero`, { method: "POST" }).catch(() => {}); } : undefined} frame={started ? liveFrame : null} truth={started ? liveTruth : null} engine={started ? liveEngine : null} />
+        <Diagnostics
+          ai={aiForPanel}
+          advisory={advisory}
+          residuals={residuals}
+          physicsVersion={livePhysicsVersion}
+          link={flying ? link : undefined}
+          engineHours={started ? round(sessionEngineHours ?? undefined, 1) ?? null : undefined}
+          simStatus={simStatus}
+          simSeconds={flying ? flightSecond : undefined}
+          dataSource={started ? (rawTelemetry as { data_source?: string } | null)?.data_source : undefined}
+          onZeroSensors={flying && !isV4Family(livePhysicsVersion) ? zeroSensors : undefined}
+          frame={started ? chartFrame.current.frame : null}
+          truth={started ? liveTruth : null}
+          engine={started ? liveEngine : null}
+        />
       </div>
 
-      <section className="grid gap-2 bg-[#050403] p-2 md:grid-cols-2">
-        <ForecastPanel active={started && !paused && livePhysicsVersion === "v5"} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected, (rawTelemetry as { margins?: Record<string, number> } | null)?.margins)} />
-        <CopilotPanel />
-        <AcousticPanel twinRpm={rawTelemetry?.engine_rpm} cylinders={4} />
-        <EngineHeatmap engineModel={engineParam} telemetry={rawTelemetry} faultsPresent={aiResult?.status === "ok" ? (aiResult as { faults_present?: string[] }).faults_present : undefined} />
+      <section className="grid gap-2 bg-[#050403] p-2 pt-0 md:grid-cols-2">
+        <div className="grid content-start gap-2">
+          <ForecastPanel active={flying && livePhysicsVersion === "v5"} trigger={shouldForecast(advisory?.severity, aiResult?.fault_detected, liveMargins)} />
+          <CopilotPanel />
+          <AcousticPanel twinRpm={round(rawTelemetry?.engine_rpm, 0)} cylinders={4} />
+        </div>
+        <EngineHeatmap engineModel={engineParam} readings={heat} faultsPresent={aiResult?.status === "ok" ? (aiResult as { faults_present?: string[] }).faults_present : undefined} />
       </section>
 
       <HealthVignette
-        active={started && !paused && aiResult?.status === "ok"}
+        active={flying && aiResult?.status === "ok"}
         health={aiResult?.status === "ok" ? aiResult.health_percent : null}
       />
 
       {/* Shown ONLY after an explicit Stop, never after Pause - this is what makes
           the two feel genuinely distinct instead of both just freezing the game. */}
       {stoppedSummary && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-lg border border-tertiary/40 bg-[#0d0e0d] p-6 text-center">
-            <div className="mb-1 text-[11px] uppercase tracking-[0.15em] text-tertiary">Simulation {stoppedSummary.outcome}</div>
-            <div className="mb-5 text-[12px] text-on-surface-variant">
-              {/* Real-world equivalent flight time, not wall-clock test duration -
-                  a 20-second local session is meaningless as "20s" against a
-                  2,000h TBO; scaled through the same compression factor as RUL,
-                  it correctly reads as ~2 real hours of flight. */}
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#050403]/85 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="stopped-title"
+               className="enter max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-outline-variant bg-surface p-6">
+            <h2 id="stopped-title" className="h3">Flight ended</h2>
+            <p className="mt-1 text-sm leading-relaxed text-on-surface-variant">
+              {stoppedSummary.outcome}.{" "}
+              {/* Engine hours, not wall-clock test time: a 20 second session reads as the
+                  hours it put on the engine. */}
               {usesEngineHours(livePhysicsVersion)
-                ? <>Engine hours: {stoppedSummary.engineHours != null ? `${stoppedSummary.engineHours.toFixed(1)} h` : "--"} &middot; sim {formatSimClock(stoppedSummary.simSeconds)}</>
-                : <>Flight time: {flightHours(stoppedSummary.simSeconds, "v2").toFixed(1)}h (real-world equivalent)</>}
-            </div>
-            <div className="mb-6 grid grid-cols-2 gap-3">
-              <div className="rounded border border-outline-variant/30 bg-black/40 p-3">
-                <div className="text-[10px] uppercase tracking-[0.1em] text-on-surface-variant">Final Health</div>
-                <div className="text-2xl font-bold text-primary">
-                  {stoppedSummary.healthPercent != null ? `${stoppedSummary.healthPercent.toFixed(0)}%` : "--"}
+                ? <>{stoppedSummary.engineHours != null ? `${stoppedSummary.engineHours.toFixed(1)} engine hours` : "Engine hours unknown"} after {formatSimClock(stoppedSummary.simSeconds)} of flight.</>
+                : <>{flightHours(stoppedSummary.simSeconds, "v2").toFixed(1)} h of real-world equivalent flight.</>}
+            </p>
+            <dl className="mt-5 grid grid-cols-2 gap-6">
+              {([["Final health", stoppedSummary.healthPercent], ["Life remaining", stoppedSummary.rulPercent]] as const).map(([label, v]) => (
+                <div key={label}>
+                  <dt className="text-sm text-on-surface-variant">{label}</dt>
+                  <dd className="num text-3xl">{v != null ? `${v.toFixed(0)}%` : "--"}</dd>
                 </div>
-              </div>
-              <div className="rounded border border-outline-variant/30 bg-black/40 p-3">
-                <div className="text-[10px] uppercase tracking-[0.1em] text-on-surface-variant">Final RUL</div>
-                <div className="text-2xl font-bold text-primary">
-                  {stoppedSummary.rulPercent != null ? `${stoppedSummary.rulPercent.toFixed(0)}%` : "--"}
-                </div>
-              </div>
-            </div>
+              ))}
+            </dl>
             {/* Post-flight analysis. Only rendered for a run that actually
                 persisted - an unsaved local stop has no row to summarize. */}
             {stoppedSummary.simulationId != null && (
-              <div className="mb-6 rounded border border-outline-variant/30 bg-black/40 p-4 text-left">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase tracking-[0.1em] text-tertiary">Post-Flight Analysis</span>
-                  {stopGroq?.risk && (
-                    <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-tertiary">
-                      {stopGroq.risk} risk
-                    </span>
-                  )}
-                </div>
-
-                {!stopGroq && (
-                  <p className="text-[11px] leading-relaxed text-on-surface-variant">
-                    Generating analysis&hellip; this runs in the background after the mission
-                    ends and lands in a few seconds.
-                  </p>
-                )}
-
-                {stopGroq && stopGroq.status !== "ok" && (
-                  <p className="text-[11px] leading-relaxed text-on-surface-variant">
-                    Analysis unavailable for this mission.
-                  </p>
-                )}
-
+              <div className="mt-6 border-t border-outline-variant pt-5 text-sm leading-relaxed text-on-surface-variant" aria-live="polite">
+                {!stopGroq && <p>Writing the post-flight analysis. It takes a few seconds.</p>}
+                {stopGroq && stopGroq.status !== "ok" && <p>No analysis is available for this flight.</p>}
                 {stopGroq && stopGroq.status === "ok" && (
                   <>
                     {/* Plain text only - third-party model output. */}
-                    <p className="mb-1.5 text-[12px] font-bold leading-snug text-primary">{stopGroq.headline}</p>
-                    <p className="text-[11px] leading-relaxed text-on-surface-variant">{stopGroq.summary}</p>
-                    <Link
-                      href={`/mission/report/${stoppedSummary.simulationId}`}
-                      className="mt-2 inline-block text-[10px] font-bold uppercase tracking-[0.1em] text-tertiary hover:brightness-125"
-                    >
-                      Full mission report &rarr;
+                    <p className="font-semibold text-primary">{stopGroq.headline}</p>
+                    <p className="mt-1.5">{stopGroq.summary}</p>
+                    {stopGroq.risk && <p className="mt-1.5">Risk: <span className="text-tertiary">{stopGroq.risk}</span></p>}
+                    <Link href={`/mission/report/${stoppedSummary.simulationId}`} className="link mt-3">
+                      Full mission report <ArrowRight size={16} aria-hidden />
                     </Link>
                   </>
                 )}
               </div>
             )}
-
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <button
-                onClick={() => setStoppedSummary(null)}
-                className="w-full rounded bg-tertiary py-2.5 text-[11px] font-bold uppercase tracking-[0.1em] text-black hover:brightness-110 transition-all"
-              >
-                Start New Simulation
-              </button>
-              <Link
-                href="/engine"
-                className="w-full rounded border border-outline-variant/30 bg-black/40 py-2.5 text-center text-[11px] font-bold uppercase tracking-[0.1em] text-on-surface-variant transition-all hover:text-primary"
-              >
-                Back to Engines
-              </Link>
+            <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+              <button type="button" autoFocus onClick={() => setStoppedSummary(null)} className="btn btn-primary flex-1">Fly again</button>
+              <Link href="/engine" className="btn btn-ghost flex-1">Back to engines</Link>
             </div>
           </div>
         </div>

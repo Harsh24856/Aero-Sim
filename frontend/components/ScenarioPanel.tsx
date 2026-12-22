@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { formatLifeScale } from "@/lib/timeScale";
 import { faultLabel, sensorLabel, SENSOR_LABELS, type V4Truth } from "@/lib/v4";
@@ -22,13 +22,13 @@ type Preset = { name: string; label: string; start_engine_hours: number };
 type SavedEngine = { id: number; name: string; engine_hours: number; tbo_hours: number; status: string };
 
 const SENSOR_KINDS = ["bias", "drift", "stuck", "spike", "noise", "dropout"];
-const sel = "shrink-0 rounded border border-[#4c3025] bg-[#1a110d] px-1.5 py-1 text-[9px] text-[#e8c9a0] md:text-[10px]";
-const chipBase = "shrink-0 rounded border px-2 py-1 text-[8px] transition-colors disabled:opacity-50 md:text-[9px]";
+const sel = "shrink-0 rounded border border-[#4c3025] bg-[#1a110d] h-9 px-2 text-[12px] text-[#e8c9a0]";
+const chipBase = "shrink-0 h-8 rounded-md border px-2.5 text-[12px] transition-colors disabled:opacity-50";
 const chipOff = "border-[#4c3025] bg-[#1a110d] text-[#e8c9a0] hover:border-[#ff8050] hover:text-[#ff8050]";
 const chipOn = "border-[#ff8050] bg-[#3a1a0e] text-[#ffb08a]";
 
-export default function ScenarioPanel({
-  api, engineModel, started, applicableFaults = [], onEngineChoice, truth, onInputs, initialScenario,
+function ScenarioPanel({
+  api, engineModel, started, applicableFaults, onEngineChoice, truth, onInputs, initialScenario,
 }: {
   api: string;
   engineModel: string;
@@ -126,12 +126,12 @@ export default function ScenarioPanel({
   };
   const faultSev = truth?.fault_severity ?? {};
   const sensorFaults = truth?.sensor_faults ?? {};
-  const faults = applicableFaults.length ? applicableFaults : faultList;
+  const faults = applicableFaults?.length ? applicableFaults : faultList;
   const divider = <span className="mx-1 h-4 w-px shrink-0 bg-[#4c3025]" />;
 
   return (
-    <div className="shrink-0 flex h-10 min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded border border-[#4c3025] bg-[#140f0c] px-2.5">
-      <span className="shrink-0 text-[8px] uppercase tracking-[0.12em] text-[#bca18e] md:text-[9px]">
+    <div className="shrink-0 flex h-12 min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded border border-[#4c3025] bg-[#140f0c] px-2.5">
+      <span className="shrink-0 text-[12px] uppercase tracking-[0.12em] text-[#bca18e]">
         {started ? "Inject" : "Engine"}
       </span>
 
@@ -154,13 +154,13 @@ export default function ScenarioPanel({
             )}
           </select>
           {lifeScale != null && (
-            <span className="shrink-0 text-[8px] text-[#aa8f7f] md:text-[9px]"
+            <span className="shrink-0 text-[12px] text-[#aa8f7f]"
                   title="Engine hours advance this much faster than flight time, so wear builds up visibly during a demo flight. The AI still sees real seconds.">
               {formatLifeScale(lifeScale)} &middot; 1 real min = {((60 * lifeScale) / 3600).toFixed(0)} engine h
             </span>
           )}
           {divider}
-          <span className="shrink-0 text-[8px] text-[#7d6758] md:text-[9px]">Fault injection opens once the flight starts</span>
+          <span className="shrink-0 text-[12px] text-[#aa8f7f]">Fault injection opens once the flight starts</span>
         </>
       )}
 
@@ -169,7 +169,7 @@ export default function ScenarioPanel({
           <input type="range" min={0.1} max={0.9} step={0.05} value={severity}
                  onChange={(e) => setSeverity(Number(e.target.value))} className="cockpit-range w-16 shrink-0"
                  aria-label="Severity for the next fault" />
-          <span className="shrink-0 font-mono text-[8px] text-[#e8c9a0] md:text-[9px]" title="Severity for the next fault you click">
+          <span className="shrink-0 font-mono text-[12px] text-[#e8c9a0]" title="Severity for the next fault you click">
             {Math.round(severity * 100)}%
           </span>
           {faults.map((f) => {
@@ -180,7 +180,7 @@ export default function ScenarioPanel({
                       className={`${chipBase} ${on ? chipOn : chipOff}`}
                       onClick={() => void (on
                         ? send("/inject/clear", { kind: "fault", name: f }, f, `${faultLabel(f)} removed`)
-                        : send("/inject", { kind: "fault", name: f, severity }, f, `${faultLabel(f)} injected - watch whether the AI finds it`))}>
+                        : send("/inject", { kind: "fault", name: f, severity }, f, `${faultLabel(f)} injected. Watch whether the AI finds it`))}>
                 {faultLabel(f)}{on && <> {Math.round(faultSev[f] * 100)}% &times;</>}
               </button>
             );
@@ -197,7 +197,7 @@ export default function ScenarioPanel({
             <button key={k} disabled={busy === `s:${k}`} title={`Break the ${sensorLabel(channel)} sensor: ${k}`}
                     className={`${chipBase} ${sensorFaults[channel] === k ? chipOn : chipOff}`}
                     onClick={() => void send("/inject", { kind: "sensor", channel, type: k, severity: 0.8 }, `s:${k}`,
-                                             `${sensorLabel(channel)} ${k} - watch whether the AI finds it`)}>
+                                             `${sensorLabel(channel)} ${k}. Watch whether the AI finds it`)}>
               {k}
             </button>
           ))}
@@ -212,7 +212,9 @@ export default function ScenarioPanel({
         </>
       )}
 
-      {note && <span role="status" className="shrink-0 text-[8px] text-[#ffd27a] md:text-[9px]">{note}</span>}
+      {note && <span role="status" className="shrink-0 text-[12px] text-[#ffd27a]">{note}</span>}
     </div>
   );
 }
+
+export default memo(ScenarioPanel);

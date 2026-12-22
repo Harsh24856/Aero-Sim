@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { estimateRpm, misfireScore, MISFIRE_THRESHOLD } from "@/lib/acoustic";
 import { gateWindow, MIN_CONFIDENCE } from "@/lib/acousticGate";
 
@@ -10,7 +10,7 @@ const MIC_MS = 250, FILE_MS = 1000;
 type Reading = { rpm: number; confidence: number } | null;
 
 // Mic or audio file -> one AnalyserNode -> RPM / misfire estimate, compared with the twin's RPM.
-export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number | undefined; cylinders: number }) {
+function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number | undefined; cylinders: number }) {
   const [listening, setListening] = useState(false);
   const [reading, setReading] = useState<Reading>(null);
   const [misfire, setMisfire] = useState(false);
@@ -80,7 +80,7 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
       stream?.getTracks().forEach((t) => t.stop());
       ctx?.close().catch(() => {});
       stop();
-      setError("Microphone blocked — use an audio file");
+      setError("Microphone blocked. Use an audio file instead.");
     }
   }
 
@@ -117,19 +117,19 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
   }
 
   const delta = reading && twinRpm !== undefined ? Math.round(reading.rpm - twinRpm) : null;
-  const btn = "border border-[#2a201b] px-1.5 py-0.5 text-[8px] text-[#e68450] hover:bg-[#2a201b] md:text-[9px]";
+  const btn = "border border-[#4c3025] min-h-9 rounded-md px-3 py-1.5 text-[12px] text-[#e68450] hover:bg-[#2a201b]";
   return (
-    <aside className="panel-shell mt-2 p-2.5 md:p-3.5" aria-label="Acoustic diagnosis">
-      <div className="text-[7px] uppercase tracking-[0.11em] text-[#bca18e] md:text-[9px]">Acoustic diagnosis</div>
+    <aside className="panel-shell p-4" aria-label="Acoustic diagnosis">
+      <div className="text-[11px] uppercase tracking-[0.11em] text-[#bca18e]">Acoustic diagnosis</div>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <button type="button" className={btn} onClick={listening ? stop : startMic}>{listening ? "Stop" : "Listen (mic)"}</button>
-        <label className={`${btn} cursor-pointer`}>
+        <label className={`${btn} inline-flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-tertiary`}>
           Analyse audio file
           <input type="file" accept="audio/*,video/*" className="sr-only"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) startFile(f); e.target.value = ""; }} />
         </label>
       </div>
-      <div aria-live="polite" className="mt-1.5 text-[9px] text-[#d9c4b4] md:text-[11px]">
+      <div aria-live="polite" className="mt-1.5 text-[12px] text-[#d9c4b4]">
         {reading ? (
           <>
             <div>Heard {Math.round(reading.rpm)} rpm ({Math.round(reading.confidence * 100)}% confidence)
@@ -140,7 +140,9 @@ export default function AcousticPanel({ twinRpm, cylinders }: { twinRpm: number 
         {misfire && <div role="alert" className="mt-0.5 text-[#ff7a6b]">Cylinder misfire suspected</div>}
         {error && <div role="alert" className="mt-0.5 text-[#ff7a6b]">{error}</div>}
       </div>
-      <div className="mt-1 text-[7px] text-[#aa8f7f] md:text-[9px]">The propeller (gear ratio 2.4286) adds its own tone.</div>
+      <div className="mt-1 text-[11px] text-[#aa8f7f]">The propeller (gear ratio 2.4286) adds its own tone.</div>
     </aside>
   );
 }
+
+export default memo(AcousticPanel);

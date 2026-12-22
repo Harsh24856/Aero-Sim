@@ -42,6 +42,11 @@ test("no STOP button before a flight; a flight started elsewhere is announced", 
   await expect(page.getByRole("button", { name: "STOP SIMULATION" })).toHaveCount(0);
   await expect(page.getByText("A flight is already running")).toHaveCount(0);
 
+  // On connect the backend replays the last flight's closing frame: readings, but no live flight.
+  backend.sendFrame({ time: 49, physics_version: "v5", engine_rpm: 4999, running: false });
+  await expect(page.locator("aside").getByText("4999").first()).toBeVisible();
+  await expect(page.getByText("A flight is already running")).toHaveCount(0);
+
   backend.sendFrame({ time: 50, physics_version: "v5", engine_rpm: 5100 });
   await expect(page.getByText("A flight is already running")).toBeVisible();
   // Frames stop (the other flight ended): the notice goes away.
